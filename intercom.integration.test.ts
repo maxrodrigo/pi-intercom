@@ -1394,6 +1394,9 @@ console.log(JSON.stringify({ result: { snapshot: {
       paneId: "pane-current",
       refreshedAt: 0,
     });
+    // An older client sends only herdrPaneId: the broker adds the host-neutral fields too.
+    assert.deepEqual(session.hostPane, { kind: "herdr-tui", id: "pane-at-launch" });
+    assert.deepEqual(session.hostLocation && { ...session.hostLocation, refreshedAt: 0 }, { ...session.herdrLocation, kind: "herdr-tui", refreshedAt: 0 });
   } finally {
     await worker.disconnect().catch(() => undefined);
     await setup.cleanup();
@@ -1427,18 +1430,20 @@ console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1],
 
   try {
     for (const [index, [name, rexBlockId]] of ([["rex-a", "block:a"], ["rex-b", "block:b"], ["rex-gone", "block:gone"]] as const).entries()) {
-      await workers[index]!.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), rexBlockId });
+      await workers[index]!.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), hostPane: { kind: "rex", id: rexBlockId } });
     }
     const a = await waitForSessionByName(setup.planner, "rex-a");
-    assert.deepEqual(a.rexLocation && { ...a.rexLocation, refreshedAt: 0 }, {
+    assert.deepEqual(a.hostLocation && { ...a.hostLocation, refreshedAt: 0 }, {
       status: "current",
-      session: { id: "session:a", label: "Alpha" },
-      window: { id: "window:a", label: "Editor" },
-      blockId: "block:a",
+      kind: "rex",
+      workspace: { id: "session:a", label: "Alpha" },
+      tab: { id: "window:a", label: "Editor" },
+      paneId: "block:a",
       refreshedAt: 0,
     });
+    assert.equal("herdrLocation" in a, false);
     const gone = await waitForSessionByName(setup.planner, "rex-gone");
-    assert.equal(gone.rexLocation?.status === "unavailable" && gone.rexLocation.reason, "block_missing");
+    assert.equal(gone.hostLocation?.status === "unavailable" && gone.hostLocation.reason, "pane_missing");
 
     const { default: piIntercomExtension } = await import("./index.ts");
     piIntercomExtension(harness.pi as never);
@@ -1450,12 +1455,12 @@ console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1],
       return result.content.map((part) => part.text).join("\n").split("\n\n")[1];
     };
     const bySession = await list({ workspaceId: "session:a" });
-    assert.match(bySession, /^\*\*Other sessions \(workspace: session:a\):\*\*\n• rex-a .* · Rex Alpha \[session:a\] \/ Editor \[window:a\] \/ block block:a/);
+    assert.match(bySession, /^\*\*Other sessions \(workspace: session:a\):\*\*\n• rex-a .* · Rex Alpha \[session:a\] \/ Editor \[window:a\] \/ pane block:a/);
     assert.doesNotMatch(bySession, /rex-b|rex-gone|planner/);
     const byWindow = await list({ tabId: "window:b" });
     assert.match(byWindow, /^\*\*Other sessions \(tab: window:b\):\*\*\n• rex-b /);
     assert.doesNotMatch(byWindow, /rex-a|rex-gone|planner/);
-    assert.match(await list({}), /rex-gone .* · Rex location unavailable: block_missing \(block block:gone\)/);
+    assert.match(await list({}), /rex-gone .* · Rex location unavailable: pane_missing \(pane block:gone\)/);
   } finally {
     await harness.emitLifecycle("session_shutdown");
     for (const worker of workers) await worker.disconnect().catch(() => undefined);

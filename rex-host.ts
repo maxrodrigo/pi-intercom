@@ -1,14 +1,10 @@
-import { createHerdrClient, type HerdrClient, type HerdrResult, type ProjectPaneLaunch } from "./project-agent.ts";
-import type { RexLocation, SessionInfo } from "./types.ts";
+import type { PaneHost } from "./pane-host.ts";
+import { createHerdrClient, projectCommand, resolveProjectRoot, type HerdrClient, type HerdrResult, type ProjectPaneLaunch } from "./project-agent.ts";
+import type { HostLocation, SessionInfo } from "./types.ts";
 
 const REX_MISSING = "Rex's 'rex' command is not on PATH. Install Rex or set REX_BIN.";
 // A missing server must fail: an autostarted one is empty and lacks the caller's block.
 const NO_AUTOSTART = "--autostart=false";
-
-/** The Rex block (pane) this process runs in. Rex sets REX_BLOCK in every terminal it opens. */
-export function currentRexBlock(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.REX_BLOCK?.trim() || undefined;
-}
 
 export function createRexClient(): HerdrClient {
   return createHerdrClient({ bin: process.env.REX_BIN?.trim() || "rex", missingMessage: REX_MISSING });
@@ -59,18 +55,20 @@ type SessionView = {
   windows?: Array<{ window_id?: unknown; label?: unknown; layers?: Array<{ blocks?: BlockView[] }> }>;
 };
 
-function unavailable(blockId: string, reason: Extract<RexLocation, { status: "unavailable" }>["reason"], detail?: string): RexLocation {
-  return { status: "unavailable", blockId, reason, ...(detail ? { detail } : {}) };
+type UnavailableReason = Extract<HostLocation, { status: "unavailable" }>["reason"];
+
+function unavailable(blockId: string, reason: UnavailableReason, detail?: string): HostLocation {
+  return { status: "unavailable", kind: "rex", paneId: blockId, reason, ...(detail ? { detail } : {}) };
 }
 
 // Rex documents no exit codes; these match its messages for a missing server and an unknown block.
-function failureReason(result: Extract<HerdrResult<unknown>, { ok: false }>): Extract<RexLocation, { status: "unavailable" }>["reason"] {
+function failureReason(result: Extract<HerdrResult<unknown>, { ok: false }>): UnavailableReason {
   if (result.error.code === "HERDR_UNAVAILABLE" || /no Rex server/i.test(result.error.message)) return "rex_unavailable";
-  if (/not found/i.test(result.error.message)) return "block_missing";
+  if (/not found/i.test(result.error.message)) return "pane_missing";
   return "command_failed";
 }
 
-async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: number): Promise<RexLocation> {
+async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: number): Promise<HostLocation> {
   // A block's full ID names the session that holds it, and the ID survives
   // moves between windows and sessions, so it is the join key.
   const result = await client.run<SessionView>([NO_AUTOSTART, "session", "inspect", blockId, "--json"], { timeoutMs: 3_000 });
@@ -80,33 +78,50 @@ async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: nu
     return unavailable(blockId, "invalid_response", "rex session inspect omitted the session id, label or windows.");
   }
   const window = view.windows.find((item) => item.layers?.some((layer) => layer.blocks?.some((block) => block.block_id === blockId)));
-  if (!window) return unavailable(blockId, "block_missing", "The block is not placed in any window of its session.");
+  if (!window) return unavailable(blockId, "pane_missing", "The block is not placed in any window of its session.");
   if (typeof window.window_id !== "string" || typeof window.label !== "string") {
     return unavailable(blockId, "invalid_response", "rex session inspect omitted the window id or label.");
   }
   return {
     status: "current",
-    session: { id: view.session_id, label: view.label },
-    window: { id: window.window_id, label: window.label },
-    blockId,
+    kind: "rex",
+    workspace: { id: view.session_id, label: view.label },
+    tab: { id: window.window_id, label: window.label },
+    paneId: blockId,
     refreshedAt,
   };
 }
 
 /**
- * Resolve every Rex-hosted session against live Rex state, one
+ * Resolve Rex-hosted sessions against live Rex state, one
  * `rex session inspect` per block. Never cached: the next list sees a move.
- * Sessions without a Rex block are left out of the result.
  */
 export async function resolveRexLocations(
   sessions: SessionInfo[],
   options: { client?: HerdrClient; now?: () => number } = {},
-): Promise<Map<string, RexLocation>> {
-  const hosted = sessions.filter((session): session is SessionInfo & { rexBlockId: string } => Boolean(session.rexBlockId));
+): Promise<Map<string, HostLocation>> {
+  const hosted = sessions.flatMap((session) => session.hostPane?.kind === "rex" ? [{ id: session.id, blockId: session.hostPane.id }] : []);
   if (hosted.length === 0) return new Map();
   const client = options.client ?? createRexClient();
   const refreshedAt = (options.now ?? Date.now)();
-  const blockIds = [...new Set(hosted.map((session) => session.rexBlockId))];
+  const blockIds = [...new Set(hosted.map((session) => session.blockId))];
   const located = new Map(await Promise.all(blockIds.map(async (blockId) => [blockId, await locateBlock(client, blockId, refreshedAt)] as const)));
-  return new Map(hosted.map((session) => [session.id, located.get(session.rexBlockId)!]));
+  return new Map(hosted.map((session) => [session.id, located.get(session.blockId)!]));
 }
+
+export const rexHost: PaneHost = {
+  kinds: ["rex"],
+  // Rex sets REX_BLOCK in every terminal it opens.
+  detect: (env) => {
+    const blockId = env.REX_BLOCK?.trim();
+    return blockId ? { kind: "rex", id: blockId } : undefined;
+  },
+  openProjectPane: (pane, input) => openRexPane({
+    blockId: pane.id,
+    projectRoot: resolveProjectRoot(input.cwd),
+    command: projectCommand(),
+    focus: input.focus,
+    signal: input.signal,
+  }),
+  resolveLocations: (sessions) => resolveRexLocations(sessions),
+};

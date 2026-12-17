@@ -31,19 +31,31 @@ export type HerdrLocation =
       detail?: string;
     };
 
-export type RexLocation =
+/** A multiplexer that can host a Pi session's pane. */
+export type HostKind = "herdr-tui" | "herdr-app" | "rex";
+
+/** The pane a session runs in: Herdr TUI pane alias, herdr-core terminal address, or Rex block ID. */
+export interface HostPane {
+  kind: HostKind;
+  id: string;
+}
+
+/** A hosted session's live place. Rex maps session, window and block onto workspace, tab and pane. */
+export type HostLocation =
   | {
       status: "current";
-      session: { id: string; label: string };
-      window: { id: string; label: string };
-      blockId: string;
-      /** Time when the broker asked Rex for the block's place. */
+      kind: HostKind;
+      workspace: { id: string; label: string };
+      tab: { id: string; label: string };
+      paneId: string;
+      /** Time when the broker asked the host. */
       refreshedAt: number;
     }
   | {
       status: "unavailable";
-      blockId: string;
-      reason: "rex_unavailable" | "command_failed" | "block_missing" | "invalid_response";
+      kind: HostKind;
+      paneId: string;
+      reason: "herdr_unavailable" | "rex_unavailable" | "unsupported" | "command_failed" | "pane_missing" | "invalid_response";
       detail?: string;
     };
 
@@ -84,10 +96,12 @@ export interface SessionInfo {
   /** Present on list responses. `current` is freshly resolved for that request;
    *  other states explicitly distinguish non-Herdr sessions from failures. */
   herdrLocation?: HerdrLocation;
-  /** Rex block (REX_BLOCK) of the session's terminal. The ID stays the same when the block moves. */
-  rexBlockId?: string;
-  /** Present on list responses for Rex-hosted sessions, freshly resolved for that request. */
-  rexLocation?: RexLocation;
+  /** The pane the session runs in, whichever host runs it. herdrPaneId and
+   *  herdrTerminalId are the older names for a Herdr pane and are still sent. */
+  hostPane?: HostPane;
+  /** Present on list responses for hosted sessions, freshly resolved for that
+   *  request. herdrLocation is the older name for a Herdr one and is still sent. */
+  hostLocation?: HostLocation;
 }
 
 export type SessionHolder = Pick<SessionInfo, "pid" | "cwd" | "name">;
@@ -168,7 +182,7 @@ export interface ExtensionCapability {
   ownerEligible: boolean;
 }
 
-export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation" | "rexLocation"> & {
+export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation" | "hostLocation"> & {
   extensions?: ExtensionCapability[];
   /** Broker-only join hint; never returned in the public roster. */
   herdrSessionPath?: string;

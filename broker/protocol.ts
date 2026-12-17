@@ -34,20 +34,31 @@ function isHerdrLocation(value: unknown): boolean {
     && typeof value.refreshedAt === "number";
 }
 
-function isRexLocation(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.blockId !== "string") return false;
+// Any kind: a newer peer's host must not get its registration or roster refused.
+function isHostKind(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isHostPane(value: unknown): boolean {
+  return isRecord(value) && isHostKind(value.kind) && typeof value.id === "string";
+}
+
+function isHostLocation(value: unknown): boolean {
+  if (!isRecord(value) || !isHostKind(value.kind) || typeof value.paneId !== "string") return false;
   if (value.status === "unavailable") {
-    return (value.reason === "rex_unavailable"
+    return (value.reason === "herdr_unavailable"
+        || value.reason === "rex_unavailable"
+        || value.reason === "unsupported"
         || value.reason === "command_failed"
-        || value.reason === "block_missing"
+        || value.reason === "pane_missing"
         || value.reason === "invalid_response")
       && (value.detail === undefined || typeof value.detail === "string");
   }
-  if (value.status !== "current" || !isRecord(value.session) || !isRecord(value.window)) return false;
-  return typeof value.session.id === "string"
-    && typeof value.session.label === "string"
-    && typeof value.window.id === "string"
-    && typeof value.window.label === "string"
+  if (value.status !== "current" || !isRecord(value.workspace) || !isRecord(value.tab)) return false;
+  return typeof value.workspace.id === "string"
+    && typeof value.workspace.label === "string"
+    && typeof value.tab.id === "string"
+    && typeof value.tab.label === "string"
     && typeof value.refreshedAt === "number";
 }
 
@@ -259,10 +270,10 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
   if (value.herdrLocation !== undefined && !isHerdrLocation(value.herdrLocation)) {
     return false;
   }
-  if (value.rexBlockId !== undefined && typeof value.rexBlockId !== "string") {
+  if (value.hostPane !== undefined && !isHostPane(value.hostPane)) {
     return false;
   }
-  if (value.rexLocation !== undefined && !isRexLocation(value.rexLocation)) {
+  if (value.hostLocation !== undefined && !isHostLocation(value.hostLocation)) {
     return false;
   }
 
@@ -309,7 +320,7 @@ export function isSessionRegistration(value: unknown): value is SessionRegistrat
   if (value.herdrSessionPath !== undefined && typeof value.herdrSessionPath !== "string") {
     return false;
   }
-  if (value.rexBlockId !== undefined && typeof value.rexBlockId !== "string") {
+  if (value.hostPane !== undefined && !isHostPane(value.hostPane)) {
     return false;
   }
   if (value.acknowledgesReceipts !== undefined && typeof value.acknowledgesReceipts !== "boolean") {

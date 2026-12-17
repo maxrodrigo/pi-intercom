@@ -6,6 +6,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Added
 - pi-intercom works in Rex. Opening a project pane and handing over to a project folder open a shell beside your block in that folder and start Pi in it, and `list` shows the Rex session, window and block of each session, read live so a moved block shows where it is now. `list`'s `workspaceId` and `tabId` filters also take Rex session and window IDs.
+- Sessions register a host-neutral `hostPane`, and `list` returns `hostLocation`, for Herdr and Rex alike. The `herdr*` fields are still sent and accepted, so older clients and brokers keep working.
 
 ## [0.19.0] - 2026-11-23
 

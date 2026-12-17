@@ -34,7 +34,8 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
-import { currentPaneHost, openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { currentHostPane, herdrAliases, HOST_NAMES, openProjectPane, sessionLocation } from "./pane-host.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -658,14 +659,11 @@ function sessionDeliveryTarget(session: SessionInfo, sessions: SessionInfo[]): D
   };
 }
 function formatPaneLocation(session: SessionInfo): string {
-  const rex = session.rexLocation;
-  if (rex?.status === "unavailable") return `Rex location unavailable: ${rex.reason} (block ${rex.blockId})`;
-  if (rex) return `Rex ${rex.session.label} [${rex.session.id}] / ${rex.window.label} [${rex.window.id}] / block ${rex.blockId}`;
-  const location = session.herdrLocation;
-  if (!location) return "";
-  if (location.status === "not_hosted") return "not under Herdr";
-  if (location.status === "unavailable") return `Herdr location unavailable: ${location.reason} (pane ${location.paneId})`;
-  return `Herdr ${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / pane ${location.paneId}`;
+  const location = sessionLocation(session);
+  if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : "";
+  const host = HOST_NAMES[location.kind] ?? location.kind;
+  if (location.status === "unavailable") return `${host} location unavailable: ${location.reason} (pane ${location.paneId})`;
+  return `${host} ${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / pane ${location.paneId}`;
 }
 function formatSessionListRow(session: SessionInfo, currentCwd: string, isSelf: boolean, idPrefix: string): string {
   const name = session.name || "Unnamed session";
@@ -1066,11 +1064,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // the broker resolves both against a fresh snapshot. The Herdr app's
     // herdr-core terminal address is stable across moves. Workspace and tab are
     // never registered. A Rex block ID is stable across moves.
-    const host = currentPaneHost();
-    const herdrPaneId = host?.kind === "tui" ? host.paneId : undefined;
-    const herdrTerminalId = host?.kind === "app" ? host.terminalId : undefined;
-    const herdrSessionPath = herdrPaneId ? liveContext.sessionManager.getSessionFile() : undefined;
-    const rexBlockId = host?.kind === "rex" ? host.blockId : undefined;
+    const hostPane = currentHostPane();
+    const herdrSessionPath = hostPane?.kind === "herdr-tui" ? liveContext.sessionManager.getSessionFile() : undefined;
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1080,10 +1075,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       lastActivity: Date.now(),
       status: currentStatus(),
       ...(tmuxPane ? { tmuxPane } : {}),
-      ...(herdrPaneId ? { herdrPaneId } : {}),
-      ...(herdrTerminalId ? { herdrTerminalId } : {}),
+      ...(hostPane ? { hostPane, ...herdrAliases(hostPane) } : {}),
       ...(herdrSessionPath ? { herdrSessionPath } : {}),
-      ...(rexBlockId ? { rexBlockId } : {}),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
@@ -2790,15 +2783,14 @@ Usage:
             const sessions = await connectedClient.listSessions();
             const currentSession = sessions.find(s => s.id === mySessionId);
             const location = [workspaceId && `workspace: ${workspaceId}`, tabId && `tab: ${tabId}`].filter(Boolean).join(", ");
-            const otherSessions = sessions.filter((s) => s.id !== mySessionId && (!location || (
-              s.herdrLocation?.status === "current"
-              && (!workspaceId || s.herdrLocation.workspace.id === workspaceId)
-              && (!tabId || s.herdrLocation.tab.id === tabId)
-            ) || (
-              s.rexLocation?.status === "current"
-              && (!workspaceId || s.rexLocation.session.id === workspaceId)
-              && (!tabId || s.rexLocation.window.id === tabId)
-            )));
+            const otherSessions = sessions.filter((s) => {
+              if (s.id === mySessionId) return false;
+              if (!location) return true;
+              const place = sessionLocation(s);
+              return place?.status === "current"
+                && (!workspaceId || place.workspace.id === workspaceId)
+                && (!tabId || place.tab.id === tabId);
+            });
 
             if (!currentSession) {
               return {

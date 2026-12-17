@@ -22,8 +22,7 @@ import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } fr
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
-import { resolveHerdrLocations } from "../herdr-location.ts";
-import { resolveRexLocations } from "../rex-host.ts";
+import { herdrAliases, hostPaneOf, resolveHostLocations, withLocations } from "../pane-host.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -558,6 +557,8 @@ class IntercomBroker {
           previous.socket.end();
         }
         setKey(key);
+        // An older client sends only the Herdr fields; an older peer reads only those.
+        const hostPane = hostPaneOf(session);
         const info: SessionInfo = {
           id,
           endpointEpoch: randomUUID(),
@@ -570,9 +571,7 @@ class IntercomBroker {
           lastActivity: session.lastActivity,
           ...(session.status !== undefined ? { status: session.status } : {}),
           ...(session.tmuxPane !== undefined ? { tmuxPane: session.tmuxPane } : {}),
-          ...(session.herdrPaneId !== undefined ? { herdrPaneId: session.herdrPaneId } : {}),
-          ...(session.herdrTerminalId !== undefined ? { herdrTerminalId: session.herdrTerminalId } : {}),
-          ...(session.rexBlockId !== undefined ? { rexBlockId: session.rexBlockId } : {}),
+          ...(hostPane ? { hostPane, ...herdrAliases(hostPane) } : {}),
           trustedLocal: typeof LISTEN_TARGET === "string" && process.platform !== "win32",
         };
 
@@ -701,38 +700,15 @@ class IntercomBroker {
           .filter(session => sameScope(session.scopeId, requester.scopeId))
           .map(s => s.info);
         const requestId = clientMessage.requestId;
-        // Resolve all hosted panes from one bounded live snapshot. Never retain
+        // Resolve every hosted pane live, each host once per list. Never retain
         // the result: moved panes must be re-resolved by the next list request.
         const herdrSessionPaths = new Map(
           Array.from(this.sessions.values())
             .filter(session => sameScope(session.scopeId, requester.scopeId) && session.herdrSessionPath)
             .map(session => [session.info.id, session.herdrSessionPath!] as const),
         );
-        void Promise.all([resolveHerdrLocations(sessions, { sessionPaths: herdrSessionPaths }), resolveRexLocations(sessions)])
-          .then(([resolvedSessions, rexLocations]) => writeMessage(socket, {
-            type: "sessions",
-            requestId,
-            sessions: resolvedSessions.map((session) => {
-              const rexLocation = rexLocations.get(session.id);
-              return rexLocation ? { ...session, rexLocation } : session;
-            }),
-          }))
-          .catch((cause) => {
-            const detail = cause instanceof Error ? cause.message : String(cause);
-            const fallback = sessions.map((session) => {
-              const paneId = session.herdrPaneId ?? session.herdrTerminalId;
-              return {
-                ...session,
-                herdrLocation: paneId
-                  ? { status: "unavailable" as const, paneId, reason: "command_failed" as const, detail }
-                  : { status: "not_hosted" as const },
-                ...(session.rexBlockId
-                  ? { rexLocation: { status: "unavailable" as const, blockId: session.rexBlockId, reason: "command_failed" as const, detail } }
-                  : {}),
-              };
-            });
-            writeMessage(socket, { type: "sessions", requestId, sessions: fallback });
-          });
+        void resolveHostLocations(sessions, { sessionPaths: herdrSessionPaths })
+          .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }));
         break;
       }
 

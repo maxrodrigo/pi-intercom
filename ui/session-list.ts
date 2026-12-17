@@ -1,6 +1,7 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { HOST_NAMES, sessionLocation } from "../pane-host.ts";
 import type { SessionInfo } from "../types.ts";
 
 export function middleTruncate(text: string, maxWidth: number): string {
@@ -34,13 +35,9 @@ export function shortSessionId(sessionId: string): string {
 }
 
 export function paneLocationText(session: SessionInfo): string | undefined {
-  const rex = session.rexLocation;
-  if (rex?.status === "unavailable") return `Rex unavailable (${rex.reason}, block ${rex.blockId})`;
-  if (rex) return `${rex.session.label} [${rex.session.id}] / ${rex.window.label} [${rex.window.id}] / ${rex.blockId}`;
-  const location = session.herdrLocation;
-  if (!location) return undefined;
-  if (location.status === "not_hosted") return "not under Herdr";
-  if (location.status === "unavailable") return `Herdr unavailable (${location.reason}, pane ${location.paneId})`;
+  const location = sessionLocation(session);
+  if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
+  if (location.status === "unavailable") return `${HOST_NAMES[location.kind] ?? location.kind} unavailable (${location.reason}, pane ${location.paneId})`;
   return `${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / ${location.paneId}`;
 }
 
