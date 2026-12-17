@@ -34,6 +34,23 @@ function isHerdrLocation(value: unknown): boolean {
     && typeof value.refreshedAt === "number";
 }
 
+function isRexLocation(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.blockId !== "string") return false;
+  if (value.status === "unavailable") {
+    return (value.reason === "rex_unavailable"
+        || value.reason === "command_failed"
+        || value.reason === "block_missing"
+        || value.reason === "invalid_response")
+      && (value.detail === undefined || typeof value.detail === "string");
+  }
+  if (value.status !== "current" || !isRecord(value.session) || !isRecord(value.window)) return false;
+  return typeof value.session.id === "string"
+    && typeof value.session.label === "string"
+    && typeof value.window.id === "string"
+    && typeof value.window.label === "string"
+    && typeof value.refreshedAt === "number";
+}
+
 function isMessageReceiptStatus(value: unknown): value is MessageReceiptStatus {
   return value === "receiver_received"
     || value === "queued"
@@ -242,6 +259,12 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
   if (value.herdrLocation !== undefined && !isHerdrLocation(value.herdrLocation)) {
     return false;
   }
+  if (value.rexBlockId !== undefined && typeof value.rexBlockId !== "string") {
+    return false;
+  }
+  if (value.rexLocation !== undefined && !isRexLocation(value.rexLocation)) {
+    return false;
+  }
 
   return value.trustedLocal === undefined || typeof value.trustedLocal === "boolean";
 }
@@ -284,6 +307,9 @@ export function isSessionRegistration(value: unknown): value is SessionRegistrat
     return false;
   }
   if (value.herdrSessionPath !== undefined && typeof value.herdrSessionPath !== "string") {
+    return false;
+  }
+  if (value.rexBlockId !== undefined && typeof value.rexBlockId !== "string") {
     return false;
   }
   if (value.acknowledgesReceipts !== undefined && typeof value.acknowledgesReceipts !== "boolean") {

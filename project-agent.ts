@@ -3,6 +3,7 @@ import { realpathSync, statSync } from "fs";
 import { basename, resolve } from "path";
 import type { ProjectPlacement } from "./config.ts";
 import { sameCwd } from "./cwd.ts";
+import { currentRexBlock, openRexPane } from "./rex-host.ts";
 import type { SessionInfo } from "./types.ts";
 
 const DEFAULT_PROJECT_AGENT_TIMEOUT_MS = 20_000;
@@ -27,7 +28,7 @@ export interface HerdrClient {
 type SpawnHerdr = (command: string, args: readonly string[], options: { shell: false; windowsHide: true; env: NodeJS.ProcessEnv }) => ChildProcess;
 
 export interface ProjectPaneLaunch {
-  /** Herdr TUI pane id, or herdr-core terminal address under the Herdr app. */
+  /** Herdr TUI pane id, herdr-core terminal address under the Herdr app, or Rex block id. */
   paneId: string;
   projectRoot: string;
   command: string;
@@ -42,6 +43,21 @@ export function currentHerdrHost(env: NodeJS.ProcessEnv = process.env): HerdrHos
   const terminalId = env.HC_TERMINAL_ID?.trim();
   if (terminalId) return { kind: "app", terminalId };
   return undefined;
+}
+
+/** The multiplexer that hosts this process's pane: one host only, the innermost. */
+export type PaneHost = HerdrHost | { kind: "rex"; blockId: string };
+
+/**
+ * Herdr wins over Rex: Rex starts each terminal from the login shell's
+ * environment, so Herdr variables beside REX_BLOCK mean Herdr runs inside a
+ * Rex block.
+ */
+export function currentPaneHost(env: NodeJS.ProcessEnv = process.env): PaneHost | undefined {
+  const herdr = currentHerdrHost(env);
+  if (herdr) return herdr;
+  const blockId = currentRexBlock(env);
+  return blockId ? { kind: "rex", blockId } : undefined;
 }
 
 const TUI_MISSING = "Herdr is not installed or is not on PATH. Install Herdr 0.7.5+ or set HERDR_BIN. With the Herdr desktop app, run Pi in a Herdr terminal.";
@@ -242,12 +258,14 @@ function projectCommand(): string {
   return process.env.PI_INTERCOM_PI_BIN?.trim() || process.env.PI_BIN?.trim() || "pi";
 }
 
-/** Open a Pi pane for a project in whichever Herdr hosts this session. `placement` applies to the Herdr app only. */
-export function openProjectPane(input: { cwd: string; focus?: boolean; placement?: ProjectPlacement; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
-  const host = currentHerdrHost();
-  return host?.kind === "app"
-    ? openHerdrAppPane({ ...input, terminalId: host.terminalId })
-    : openHerdrTuiPane(input);
+/** Open a Pi pane for a project in whichever host runs this session. `placement` applies to the Herdr app only. */
+export async function openProjectPane(input: { cwd: string; focus?: boolean; placement?: ProjectPlacement; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
+  const host = currentPaneHost();
+  if (host?.kind === "app") return openHerdrAppPane({ ...input, terminalId: host.terminalId });
+  if (host?.kind === "rex") {
+    return openRexPane({ blockId: host.blockId, projectRoot: resolveProjectRoot(input.cwd), command: projectCommand(), focus: input.focus, signal: input.signal });
+  }
+  return openHerdrTuiPane(input);
 }
 
 export async function openHerdrTuiPane(input: {
@@ -410,7 +428,7 @@ export async function waitForProjectSession(client: ListSessionsClient, input: {
     await sleep(pollMs, input.signal);
   }
 
-  throw new Error(`Timed out waiting for a Pi intercom session to register in ${input.projectRoot}. The Herdr pane may still be starting, or pi-intercom may not be loaded there.`);
+  throw new Error(`Timed out waiting for a Pi intercom session to register in ${input.projectRoot}. The project pane may still be starting, or pi-intercom may not be loaded there.`);
 }
 
 function formatSessionRefs(sessions: SessionInfo[]): string {

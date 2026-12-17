@@ -39,12 +39,14 @@ const previousHome = process.env.HOME;
 const previousUserProfile = process.env.USERPROFILE;
 const previousHerdrPaneId = process.env.HERDR_PANE_ID;
 const previousHcTerminalId = process.env.HC_TERMINAL_ID;
+const previousRexBlock = process.env.REX_BLOCK;
 process.env.HOME = sharedHomeDir;
 process.env.USERPROFILE = sharedHomeDir;
 // Synthetic extension harnesses are not running in the parent test runner's
-// Herdr pane or Herdr app terminal. Individual Herdr integration cases register an explicit pane id.
+// Herdr pane, Herdr app terminal or Rex block. Individual Herdr and Rex integration cases register an explicit pane id.
 delete process.env.HERDR_PANE_ID;
 delete process.env.HC_TERMINAL_ID;
+delete process.env.REX_BLOCK;
 const { IntercomClient, IntercomSessionHeldError } = await import("./broker/client.ts");
 const { getTsxLoaderPath } = await import("./broker/spawn.ts");
 const tsxImportArgs = ["--import", pathToFileURL(getTsxLoaderPath()).href];
@@ -56,6 +58,8 @@ process.on("exit", () => {
   else process.env.HERDR_PANE_ID = previousHerdrPaneId;
   if (previousHcTerminalId === undefined) delete process.env.HC_TERMINAL_ID;
   else process.env.HC_TERMINAL_ID = previousHcTerminalId;
+  if (previousRexBlock === undefined) delete process.env.REX_BLOCK;
+  else process.env.REX_BLOCK = previousRexBlock;
   rmSync(sharedHomeDir, { recursive: true, force: true });
 });
 
@@ -1397,6 +1401,69 @@ console.log(JSON.stringify({ result: { snapshot: {
   }
 });
 
+test("broker resolves Rex blocks live, and list filters by Rex session and window", { concurrency: false }, async () => {
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-rex-"));
+  const fixtureBin = path.join(fixtureDir, "rex-fixture");
+  // Answers `rex --autostart=false session inspect BLOCK --json` in the shape Rex 0.1.0-preview.25 prints.
+  writeFileSync(fixtureBin, `#!/usr/bin/env node
+const block = process.argv[5];
+const where = { "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] }[block];
+if (!where) { console.error("Error: session target " + JSON.stringify(block) + " not found"); process.exit(3); }
+console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1], active_window_id: where[2],
+  windows: [{ window_id: where[2], label: where[3], focused_block_id: block, layers: [{ kind: "tiled", blocks: [{ block_id: block, label: "shell" }] }] }] }));
+`);
+  chmodSync(fixtureBin, 0o755);
+  const previousRexBin = process.env.REX_BIN;
+  process.env.REX_BIN = fixtureBin;
+  let setup: Awaited<ReturnType<typeof setupClients>>;
+  try {
+    setup = await setupClients();
+  } finally {
+    if (previousRexBin === undefined) delete process.env.REX_BIN;
+    else process.env.REX_BIN = previousRexBin;
+  }
+  const workers = [new IntercomClient(), new IntercomClient(), new IntercomClient()];
+  const harness = createExtensionHarness("rex-caller", { sessionId: "rex-caller-session" });
+
+  try {
+    for (const [index, [name, rexBlockId]] of ([["rex-a", "block:a"], ["rex-b", "block:b"], ["rex-gone", "block:gone"]] as const).entries()) {
+      await workers[index]!.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), rexBlockId });
+    }
+    const a = await waitForSessionByName(setup.planner, "rex-a");
+    assert.deepEqual(a.rexLocation && { ...a.rexLocation, refreshedAt: 0 }, {
+      status: "current",
+      session: { id: "session:a", label: "Alpha" },
+      window: { id: "window:a", label: "Editor" },
+      blockId: "block:a",
+      refreshedAt: 0,
+    });
+    const gone = await waitForSessionByName(setup.planner, "rex-gone");
+    assert.equal(gone.rexLocation?.status === "unavailable" && gone.rexLocation.reason, "block_missing");
+
+    const { default: piIntercomExtension } = await import("./index.ts");
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    await waitForSessionByName(setup.planner, "rex-caller");
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const list = async (params: Record<string, string>) => {
+      const result = await intercomTool.execute("rex-list", { action: "list", ...params }, new AbortController().signal, undefined, harness.ctx);
+      return result.content.map((part) => part.text).join("\n").split("\n\n")[1];
+    };
+    const bySession = await list({ workspaceId: "session:a" });
+    assert.match(bySession, /^\*\*Other sessions \(workspace: session:a\):\*\*\n• rex-a .* · Rex Alpha \[session:a\] \/ Editor \[window:a\] \/ block block:a/);
+    assert.doesNotMatch(bySession, /rex-b|rex-gone|planner/);
+    const byWindow = await list({ tabId: "window:b" });
+    assert.match(byWindow, /^\*\*Other sessions \(tab: window:b\):\*\*\n• rex-b /);
+    assert.doesNotMatch(byWindow, /rex-a|rex-gone|planner/);
+    assert.match(await list({}), /rex-gone .* · Rex location unavailable: block_missing \(block block:gone\)/);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    for (const worker of workers) await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
 test("list workspaceId and tabId filters show only peers in that Herdr location", { concurrency: false }, async () => {
   const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-filter-"));
   const fixtureBin = path.join(fixtureDir, "herdr-fixture");
@@ -1444,7 +1511,7 @@ console.log(JSON.stringify({ result: { snapshot: {
     const byTab = await list({ tabId: "tab-b" });
     assert.match(byTab, /^\*\*Other sessions \(tab: tab-b\):\*\*\n• worker-b /);
     assert.doesNotMatch(byTab, /worker-a|planner|orchestrator/);
-    assert.equal(await list({ workspaceId: "ws-a", tabId: "tab-b" }), "**Other sessions (workspace: ws-a, tab: tab-b):**\nNo other sessions in this Herdr location.");
+    assert.equal(await list({ workspaceId: "ws-a", tabId: "tab-b" }), "**Other sessions (workspace: ws-a, tab: tab-b):**\nNo other sessions in this location.");
     assert.match(await list({}), /worker-a[\s\S]*worker-b|worker-b[\s\S]*worker-a/);
   } finally {
     await harness.emitLifecycle("session_shutdown");

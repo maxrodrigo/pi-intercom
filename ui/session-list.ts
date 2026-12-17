@@ -33,7 +33,10 @@ export function shortSessionId(sessionId: string): string {
   return sessionId.slice(0, 8);
 }
 
-export function herdrLocationText(session: SessionInfo): string | undefined {
+export function paneLocationText(session: SessionInfo): string | undefined {
+  const rex = session.rexLocation;
+  if (rex?.status === "unavailable") return `Rex unavailable (${rex.reason}, block ${rex.blockId})`;
+  if (rex) return `${rex.session.label} [${rex.session.id}] / ${rex.window.label} [${rex.window.id}] / ${rex.blockId}`;
   const location = session.herdrLocation;
   if (!location) return undefined;
   if (location.status === "not_hosted") return "not under Herdr";
@@ -133,8 +136,8 @@ export class SessionListOverlay implements Component {
     lines.push(row());
     lines.push(row(`  ${this.theme.fg("dim", sessionTitle(this.currentSession, { self: true }))}`));
     lines.push(row(`  ${this.theme.fg("dim", `${middleTruncate(this.currentSession.cwd, Math.max(8, contentWidth - 4))} • ${this.currentSession.model}`)}`));
-    const currentHerdrLocation = herdrLocationText(this.currentSession);
-    if (currentHerdrLocation) lines.push(row(`  ${this.theme.fg("dim", currentHerdrLocation)}`));
+    const currentLocation = paneLocationText(this.currentSession);
+    if (currentLocation) lines.push(row(`  ${this.theme.fg("dim", currentLocation)}`));
     if (this.pool) lines.push(row(`  ${this.theme.fg("dim", `Pool: ${this.pool}`)}`));
     lines.push(row());
     lines.push(border(`├${"─".repeat(contentWidth)}┤`));
@@ -160,8 +163,8 @@ export class SessionListOverlay implements Component {
 
         lines.push(row(`${prefix}${isSelected ? this.theme.fg("accent", title) : title}`));
         lines.push(row(`  ${this.theme.fg("dim", pathText)}`));
-        const sessionHerdrLocation = herdrLocationText(session);
-        if (sessionHerdrLocation) lines.push(row(`  ${this.theme.fg("dim", sessionHerdrLocation)}`));
+        const sessionLocation = paneLocationText(session);
+        if (sessionLocation) lines.push(row(`  ${this.theme.fg("dim", sessionLocation)}`));
         if (index < endIndex - 1) {
           lines.push(row());
         }

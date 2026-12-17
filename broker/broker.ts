@@ -23,6 +23,7 @@ import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapab
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { resolveHerdrLocations } from "../herdr-location.ts";
+import { resolveRexLocations } from "../rex-host.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -571,6 +572,7 @@ class IntercomBroker {
           ...(session.tmuxPane !== undefined ? { tmuxPane: session.tmuxPane } : {}),
           ...(session.herdrPaneId !== undefined ? { herdrPaneId: session.herdrPaneId } : {}),
           ...(session.herdrTerminalId !== undefined ? { herdrTerminalId: session.herdrTerminalId } : {}),
+          ...(session.rexBlockId !== undefined ? { rexBlockId: session.rexBlockId } : {}),
           trustedLocal: typeof LISTEN_TARGET === "string" && process.platform !== "win32",
         };
 
@@ -706,8 +708,15 @@ class IntercomBroker {
             .filter(session => sameScope(session.scopeId, requester.scopeId) && session.herdrSessionPath)
             .map(session => [session.info.id, session.herdrSessionPath!] as const),
         );
-        void resolveHerdrLocations(sessions, { sessionPaths: herdrSessionPaths })
-          .then((resolvedSessions) => writeMessage(socket, { type: "sessions", requestId, sessions: resolvedSessions }))
+        void Promise.all([resolveHerdrLocations(sessions, { sessionPaths: herdrSessionPaths }), resolveRexLocations(sessions)])
+          .then(([resolvedSessions, rexLocations]) => writeMessage(socket, {
+            type: "sessions",
+            requestId,
+            sessions: resolvedSessions.map((session) => {
+              const rexLocation = rexLocations.get(session.id);
+              return rexLocation ? { ...session, rexLocation } : session;
+            }),
+          }))
           .catch((cause) => {
             const detail = cause instanceof Error ? cause.message : String(cause);
             const fallback = sessions.map((session) => {
@@ -717,6 +726,9 @@ class IntercomBroker {
                 herdrLocation: paneId
                   ? { status: "unavailable" as const, paneId, reason: "command_failed" as const, detail }
                   : { status: "not_hosted" as const },
+                ...(session.rexBlockId
+                  ? { rexLocation: { status: "unavailable" as const, blockId: session.rexBlockId, reason: "command_failed" as const, detail } }
+                  : {}),
               };
             });
             writeMessage(socket, { type: "sessions", requestId, sessions: fallback });

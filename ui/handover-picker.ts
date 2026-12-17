@@ -3,7 +3,7 @@ import { Input, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendi
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { RemoteAgent, SavedMachine } from "../cross-machine-discovery.ts";
 import type { SessionInfo } from "../types.ts";
-import { herdrLocationText, middleTruncate, shortSessionId } from "./session-list.ts";
+import { paneLocationText, middleTruncate, shortSessionId } from "./session-list.ts";
 
 const PICKER_WIDTH = 88;
 const MAX_BODY_LINES = 24;
@@ -243,7 +243,7 @@ export class HandoverPicker implements Component {
       const pct = typeof session.contextPct === "number"
         ? ` · ${session.contextPct >= CONTEXT_WARNING_PCT ? this.theme.fg("warning", `${session.contextPct}% ctx`) : dim(`${session.contextPct}% ctx`)}`
         : "";
-      const location = herdrLocationText(session);
+      const location = paneLocationText(session);
       pushItem(
         item,
         `${session.name || "Unnamed session"} (${shortSessionId(session.id)})`,

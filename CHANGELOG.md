@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- pi-intercom works in Rex. Opening a project pane and handing over to a project folder open a shell beside your block in that folder and start Pi in it, and `list` shows the Rex session, window and block of each session, read live so a moved block shows where it is now. `list`'s `workspaceId` and `tabId` filters also take Rex session and window IDs.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights

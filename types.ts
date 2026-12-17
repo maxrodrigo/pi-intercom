@@ -31,6 +31,22 @@ export type HerdrLocation =
       detail?: string;
     };
 
+export type RexLocation =
+  | {
+      status: "current";
+      session: { id: string; label: string };
+      window: { id: string; label: string };
+      blockId: string;
+      /** Time when the broker asked Rex for the block's place. */
+      refreshedAt: number;
+    }
+  | {
+      status: "unavailable";
+      blockId: string;
+      reason: "rex_unavailable" | "command_failed" | "block_missing" | "invalid_response";
+      detail?: string;
+    };
+
 export interface SessionInfo {
   id: string;
   /** Broker-owned lifetime of this live endpoint. */
@@ -68,6 +84,10 @@ export interface SessionInfo {
   /** Present on list responses. `current` is freshly resolved for that request;
    *  other states explicitly distinguish non-Herdr sessions from failures. */
   herdrLocation?: HerdrLocation;
+  /** Rex block (REX_BLOCK) of the session's terminal. The ID stays the same when the block moves. */
+  rexBlockId?: string;
+  /** Present on list responses for Rex-hosted sessions, freshly resolved for that request. */
+  rexLocation?: RexLocation;
 }
 
 export type SessionHolder = Pick<SessionInfo, "pid" | "cwd" | "name">;
@@ -148,7 +168,7 @@ export interface ExtensionCapability {
   ownerEligible: boolean;
 }
 
-export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation"> & {
+export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation" | "rexLocation"> & {
   extensions?: ExtensionCapability[];
   /** Broker-only join hint; never returned in the public roster. */
   herdrSessionPath?: string;
