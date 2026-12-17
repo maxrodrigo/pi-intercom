@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+import type { ProjectPlacement } from "./config.ts";
 import type { PaneHost } from "./pane-host.ts";
 import { createHerdrClient, projectCommand, resolveProjectRoot, type HerdrClient, type HerdrResult, type ProjectPaneLaunch } from "./project-agent.ts";
 import type { HostLocation, SessionInfo } from "./types.ts";
@@ -14,35 +16,49 @@ function formatRexError(input: { code: string; message: string }): string {
   return `Rex project pane error (${input.code}): ${input.message}`;
 }
 
+function firstBlock(value: unknown): string | undefined {
+  const ids = (value as { block_ids?: unknown } | undefined)?.block_ids;
+  return Array.isArray(ids) && typeof ids[0] === "string" ? ids[0] : undefined;
+}
+
 /**
- * Split the caller's block to the right, start a shell in the project and type
- * Pi into it, as Herdr's `pane run` does, so a shell stays when Pi exits. A
- * block started as `rex split -- pi` closes when Pi exits.
+ * Open a shell for the project and type Pi into it, as Herdr's `pane run`
+ * does, so a shell stays when Pi exits. A block started as `rex split -- pi`
+ * closes when Pi exits. "pane" splits the caller's block to the right, "tab"
+ * opens a tab in the caller's session, and "space" a new Rex session named
+ * after the folder, which no client shows until one selects it.
  */
 export async function openRexPane(input: {
   blockId: string;
   projectRoot: string;
   command: string;
   focus?: boolean;
+  placement?: ProjectPlacement;
   client?: HerdrClient;
   signal?: AbortSignal;
 }): Promise<ProjectPaneLaunch> {
   const client = input.client ?? createRexClient();
-  // -b anchors the split on the caller; without it Rex splits whichever block has focus.
-  const split = await client.run<{ block_ids?: unknown }>([
-    NO_AUTOSTART, "split", "-b", input.blockId, "--split", "right", "-c", input.projectRoot,
-    `--focus=${input.focus !== false}`, "--json",
-  ], { timeoutMs: 15_000, signal: input.signal });
-  if (split.ok === false) throw new Error(formatRexError(split.error));
-  const blockId = Array.isArray(split.data.block_ids) ? split.data.block_ids[0] : undefined;
-  if (typeof blockId !== "string") throw new Error("Rex project pane error (PANE_GONE): rex split returned no block id.");
+  const name = basename(input.projectRoot) || input.projectRoot;
+  const focus = `--focus=${input.focus !== false}`;
+  const run = (args: string[], timeoutMs = 15_000) => client.run<unknown>([NO_AUTOSTART, ...args], { timeoutMs, signal: input.signal });
 
-  const typed = await client.run([NO_AUTOSTART, "send", "-b", blockId, "--", input.command], { timeoutMs: 15_000, signal: input.signal });
-  const started = typed.ok
-    ? await client.run([NO_AUTOSTART, "send-key", "-b", blockId, "enter"], { timeoutMs: 15_000, signal: input.signal })
-    : typed;
+  // -b and -s take the caller's block: without them Rex uses whichever block or session has focus.
+  const created = input.placement === "space"
+    ? await run(["new", name, "-c", input.projectRoot, "--json"])
+    : input.placement === "tab"
+      ? await run(["window", "new", name, "-s", input.blockId, "-c", input.projectRoot, focus, "--json"])
+      : await run(["split", "-b", input.blockId, "--split", "right", "-c", input.projectRoot, focus, "--json"]);
+  if (created.ok === false) throw new Error(formatRexError(created.error));
+  const blockId = input.placement === "space"
+    ? firstBlock((created.data as { initial_windows?: unknown[] }).initial_windows?.[0])
+    : firstBlock(created.data);
+  if (!blockId) throw new Error("Rex project pane error (PANE_GONE): Rex returned no block id.");
+
+  // A block's full ID names its session, which may not be the caller's.
+  const typed = await run(["send", "-s", blockId, "-b", blockId, "--", input.command]);
+  const started = typed.ok ? await run(["send-key", "-s", blockId, "-b", blockId, "enter"]) : typed;
   if (started.ok === false) {
-    await client.run([NO_AUTOSTART, "block", "close", blockId], { timeoutMs: 5_000 });
+    await client.run([NO_AUTOSTART, "block", "close", "-s", blockId, blockId], { timeoutMs: 5_000 });
     throw new Error(formatRexError(started.error));
   }
   return { paneId: blockId, projectRoot: input.projectRoot, command: input.command };
@@ -121,6 +137,7 @@ export const rexHost: PaneHost = {
     projectRoot: resolveProjectRoot(input.cwd),
     command: projectCommand(),
     focus: input.focus,
+    placement: input.placement,
     signal: input.signal,
   }),
   resolveLocations: (sessions) => resolveRexLocations(sessions),

@@ -132,6 +132,11 @@ test("openHerdrAppPane starts pi beside the caller's terminal and focuses it", a
     app.calls.length = 0;
     await openHerdrAppPane({ cwd: root, terminalId: "t3", focus: false, hc, app });
     assert.deepEqual(app.calls, []);
+
+    // placement tab: no herdr.tab label, so the window shows it as a new tab of the caller's space.
+    hc.calls.length = 0;
+    await openHerdrAppPane({ cwd: root, terminalId: "t3", focus: false, placement: "tab", hc, app });
+    assert.deepEqual(hc.calls[1], ["run", "--bg", "--json", "--no-parent", "--keep", "--cwd", launched.projectRoot, "--label", "herdr.space=sp1", "--", "/usr/bin/env", `PATH=${process.env.PATH}`, "pi"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

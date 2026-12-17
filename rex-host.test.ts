@@ -51,13 +51,33 @@ test("openRexPane splits the caller's block, not the focused one, and types pi i
   assert.deepEqual(launched, { paneId: NEW_BLOCK, projectRoot: "/repo", command: "pi" });
   assert.deepEqual(rex.calls, [
     ["--autostart=false", "split", "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
-    ["--autostart=false", "send", "-b", NEW_BLOCK, "--", "pi"],
-    ["--autostart=false", "send-key", "-b", NEW_BLOCK, "enter"],
+    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "pi"],
+    ["--autostart=false", "send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
   ]);
 
   rex.calls.length = 0;
   await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", focus: false, client: rex });
   assert.equal(rex.calls[0]!.includes("--focus=false"), true);
+});
+
+test("openRexPane opens a tab in the caller's session, or a new session, by placement", async () => {
+  const rex = recordingClient((args) => {
+    if (args[1] === "window") return { ok: true, data: { window_id: "window:1", block_ids: [NEW_BLOCK] } };
+    if (args[1] === "new") return { ok: true, data: { session_id: "session:1", initial_windows: [{ window_id: "window:1", block_ids: [NEW_BLOCK] }] } };
+    return { ok: true, data: {} };
+  });
+
+  await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "tab", focus: false, client: rex });
+  assert.deepEqual(rex.calls, [
+    ["--autostart=false", "window", "new", "repo", "-s", CALLER, "-c", "/dev/repo", "--focus=false", "--json"],
+    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "pi"],
+    ["--autostart=false", "send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
+  ]);
+
+  rex.calls.length = 0;
+  const launched = await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "space", client: rex });
+  assert.equal(launched.paneId, NEW_BLOCK);
+  assert.deepEqual(rex.calls[0], ["--autostart=false", "new", "repo", "-c", "/dev/repo", "--json"]);
 });
 
 test("openRexPane closes the new block when Pi can't be started in it", async () => {
@@ -68,7 +88,7 @@ test("openRexPane closes the new block when Pi can't be started in it", async ()
   });
 
   await assert.rejects(openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", client: rex }), /Rex project pane error \(VALIDATION_ERROR\)/);
-  assert.deepEqual(rex.calls.at(-1), ["--autostart=false", "block", "close", NEW_BLOCK]);
+  assert.deepEqual(rex.calls.at(-1), ["--autostart=false", "block", "close", "-s", NEW_BLOCK, NEW_BLOCK]);
 });
 
 test("resolveRexLocations reads each block's session and window live", async () => {

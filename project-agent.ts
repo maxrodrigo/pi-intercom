@@ -298,7 +298,10 @@ export async function openHerdrAppPane(input: {
   const command = projectCommand();
   // herdr-core's daemon resolves the command on its own PATH, which may lack pi (mise, nvm): run it with the caller's PATH.
   const argv = process.env.PATH ? ["/usr/bin/env", `PATH=${process.env.PATH}`, command] : [command];
-  let labels = ["--label", `herdr.space=${space}`, "--label", `herdr.tab=${tab}`];
+  // Without a tab label, the window opens the terminal in a new tab of that space.
+  let labels = input.placement === "tab"
+    ? ["--label", `herdr.space=${space}`]
+    : ["--label", `herdr.space=${space}`, "--label", `herdr.tab=${tab}`];
   if (input.placement === "space") {
     const target = await spaceForFolder(app, hc, space, projectRoot, input.signal);
     if (target === "new") {
