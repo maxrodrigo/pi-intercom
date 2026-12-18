@@ -160,8 +160,8 @@ export class SessionListOverlay implements Component {
 
         lines.push(row(`${prefix}${isSelected ? this.theme.fg("accent", title) : title}`));
         lines.push(row(`  ${this.theme.fg("dim", pathText)}`));
-        const sessionLocation = paneLocationText(session);
-        if (sessionLocation) lines.push(row(`  ${this.theme.fg("dim", sessionLocation)}`));
+        const locationText = paneLocationText(session);
+        if (locationText) lines.push(row(`  ${this.theme.fg("dim", locationText)}`));
         if (index < endIndex - 1) {
           lines.push(row());
         }

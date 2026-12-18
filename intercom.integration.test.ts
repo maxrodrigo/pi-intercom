@@ -1499,6 +1499,51 @@ test("broker resolves Rex blocks live, and list filters by Rex session and windo
   }
 });
 
+test("in a Rex block, /handover to a project path splits beside the caller, starts Pi and delivers", { concurrency: false }, async () => {
+  const rex = rexFixture({});
+  const project = realpathSync(mkdtempSync(path.join(tmpdir(), "rex-handover-")));
+  const setup = await withEnv("REX_BIN", rex.bin, () => setupClients());
+  const notes: string[] = [];
+  // The TUI can't run here: the generated summary and the review editor are stand-ins.
+  const harness = createExtensionHarness("rex-handover-sender", {
+    sessionId: "rex-handover-sender-session",
+    hasUI: true,
+    ui: {
+      custom: async () => ({ text: "## Next task\nSay hello." }),
+      editor: async (_title: string, text: string) => text,
+      notify: (message: string) => { notes.push(message); },
+    },
+  });
+  const worker = new IntercomClient();
+  const received: Message[] = [];
+  worker.on("message", (_from: SessionInfo, message: Message) => received.push(message));
+
+  try {
+    await withEnv("REX_BIN", rex.bin, () => withEnv("REX_BLOCK", "block:caller", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "rex-handover-sender");
+
+      const handedOver = Promise.resolve(harness.commands.get("handover")!(`${project} Say hello.`, harness.ctx));
+      await waitForCondition(() => rex.calls().some((args) => args[0] === "send-key"), "Pi to be typed into the new pane");
+      await worker.connect({ name: "rex-handover-worker", cwd: project, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
+      await handedOver;
+
+      await waitForCondition(() => received.some((message) => message.content.text.includes("Say hello.")), "the handover to arrive");
+      assert.match(notes.join("\n"), /Handover: Opened project pane block:new for /);
+      assert.deepEqual(rex.calls().filter((args) => args[0] !== "session")[0],
+        ["split", "-s", "block:caller", "-b", "block:caller", "--split", "right", "-c", project, "--focus=true", "--json"]);
+    }));
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(rex.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test("in a Rex block, send with openProjectPaneIfMissing opens the configured tab, starts Pi and delivers", { concurrency: false }, async () => {
   const rex = rexFixture({});
   const project = realpathSync(mkdtempSync(path.join(tmpdir(), "-rex-project-")));
@@ -1516,7 +1561,10 @@ test("in a Rex block, send with openProjectPaneIfMissing opens the configured ta
       await waitForSessionByName(setup.planner, "rex-supervisor");
       const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
 
-      const sent = intercomTool.execute("rex-open", { action: "send", cwd: project, openProjectPaneIfMissing: true, message: "Start on the issue." }, new AbortController().signal, undefined, harness.ctx);
+      // The supervisor registered the Rex block it runs in.
+      assert.deepEqual((await waitForSessionByName(setup.planner, "rex-supervisor")).hostPane, { kind: "rex", id: "block:caller" });
+
+      const sent = intercomTool.execute("rex-open", { action: "send", cwd: project, openProjectPaneIfMissing: true, focus: false, message: "Start on the issue." }, new AbortController().signal, undefined, harness.ctx);
       // Pi "starts" in the new tab once the fixture has been told to press enter there.
       await waitForCondition(() => rex.calls().some((args) => args[0] === "send-key"), "Pi to be typed into the new tab");
       await worker.connect({ name: "rex-worker", cwd: project, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
@@ -1527,7 +1575,7 @@ test("in a Rex block, send with openProjectPaneIfMissing opens the configured ta
       const opened = rex.calls().filter((args) => args[0] !== "session");
       assert.deepEqual(opened, [
         // Rex reads a label starting with "-" as an option, so the folder's leading dashes are dropped.
-        ["window", "new", path.basename(project).replace(/^-+/, ""), "-s", "block:caller", "-c", project, "--focus=true", "--json"],
+        ["window", "new", path.basename(project).replace(/^-+/, ""), "-s", "block:caller", "-c", project, "--focus=false", "--json"],
         ["send", "-s", "block:new", "-b", "block:new", "--", "pi"],
         ["send-key", "-s", "block:new", "-b", "block:new", "enter"],
       ]);

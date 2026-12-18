@@ -715,7 +715,7 @@ class IntercomBroker {
             const failed = new Map(sessions.flatMap((session) => session.hostPane
               ? [[session.id, { status: "unavailable" as const, kind: session.hostPane.kind, paneId: session.hostPane.id, reason: "command_failed" as const, detail }] as const]
               : []));
-            writeMessage(socket, { type: "sessions", requestId, sessions: sessions.map((session) => failed.has(session.id) ? { ...session, hostLocation: failed.get(session.id)! } : session) });
+            writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, failed) });
           });
         break;
       }

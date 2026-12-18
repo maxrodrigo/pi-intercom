@@ -75,9 +75,10 @@ test("openRexPane opens a tab in the caller's session, or a new session, by plac
   ]);
 
   rex.calls.length = 0;
-  const launched = await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "space", client: rex });
+  const launched = await openRexPane({ blockId: CALLER, projectRoot: "/dev/--repo", command: "pi", placement: "space", client: rex });
   assert.equal(launched.paneId, NEW_BLOCK);
-  assert.deepEqual(rex.calls[0], ["--autostart=false", "new", "repo", "-c", "/dev/repo", "--json"]);
+  // Rex reads a label starting with "-" as an option.
+  assert.deepEqual(rex.calls[0], ["--autostart=false", "new", "repo", "-c", "/dev/--repo", "--json"]);
 });
 
 test("openRexPane closes the new block when Pi can't be started in it", async () => {
