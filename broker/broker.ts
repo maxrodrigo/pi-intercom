@@ -22,7 +22,8 @@ import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } fr
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
-import { herdrAliases, hostPaneOf, resolveHostLocations, withLocations } from "../pane-host.ts";
+import { locateSessions } from "../hosts/index.ts";
+import { publishedHostFields, withLocations } from "./host-fields.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -74,9 +75,10 @@ interface ConnectedSession {
   lastPresenceBroadcastAt: number;
   ownerOrder: number;
   extensions?: ExtensionCapability[];
-  /** Stable Pi session identity used only for live Herdr snapshot joins. This
-   * is a self-asserted local-client hint, not authenticated location evidence. */
-  herdrSessionPath?: string;
+  /** The Pi session file, for hosts that join their panes on it (the Herdr
+   * TUI). A self-asserted local-client hint, not authenticated location
+   * evidence, and never in the public roster. */
+  sessionFile?: string;
   acknowledgesReceipts: boolean;
   /** Heartbeat interval the client promised; absent for clients that never heartbeat. */
   livenessIntervalMs?: number;
@@ -557,8 +559,6 @@ class IntercomBroker {
           previous.socket.end();
         }
         setKey(key);
-        // An older client sends only the Herdr fields; an older peer reads only those.
-        const hostPane = hostPaneOf(session);
         const info: SessionInfo = {
           id,
           endpointEpoch: randomUUID(),
@@ -571,7 +571,7 @@ class IntercomBroker {
           lastActivity: session.lastActivity,
           ...(session.status !== undefined ? { status: session.status } : {}),
           ...(session.tmuxPane !== undefined ? { tmuxPane: session.tmuxPane } : {}),
-          ...(hostPane ? { hostPane, ...herdrAliases(hostPane) } : {}),
+          ...publishedHostFields(session),
           trustedLocal: typeof LISTEN_TARGET === "string" && process.platform !== "win32",
         };
 
@@ -583,7 +583,7 @@ class IntercomBroker {
           lastPresenceBroadcastAt: Date.now(),
           ownerOrder: previous?.ownerOrder ?? this.nextOwnerOrder++,
           extensions,
-          ...(session.herdrSessionPath ? { herdrSessionPath: session.herdrSessionPath } : {}),
+          ...(session.herdrSessionPath ? { sessionFile: session.herdrSessionPath } : {}),
           acknowledgesReceipts: session.acknowledgesReceipts === true,
           ...(session.livenessIntervalMs !== undefined ? { livenessIntervalMs: session.livenessIntervalMs } : {}),
           lastInboundAt: Date.now(),
@@ -696,18 +696,15 @@ class IntercomBroker {
         if (!requester || requester.socket !== socket) {
           throw new Error("List session not found");
         }
-        const sessions = Array.from(this.sessions.values())
-          .filter(session => sameScope(session.scopeId, requester.scopeId))
-          .map(s => s.info);
+        const scoped = Array.from(this.sessions.values()).filter(session => sameScope(session.scopeId, requester.scopeId));
+        const sessions = scoped.map(s => s.info);
         const requestId = clientMessage.requestId;
-        // Resolve every hosted pane live, each host once per list. Never retain
-        // the result: moved panes must be re-resolved by the next list request.
-        const herdrSessionPaths = new Map(
-          Array.from(this.sessions.values())
-            .filter(session => sameScope(session.scopeId, requester.scopeId) && session.herdrSessionPath)
-            .map(session => [session.info.id, session.herdrSessionPath!] as const),
-        );
-        void resolveHostLocations(sessions, { sessionPaths: herdrSessionPaths })
+        // Resolve every hosted pane live on each list. Never retain the
+        // result: moved panes must be re-resolved by the next list request.
+        const lookups = scoped.flatMap(({ info, sessionFile }) => info.hostPane
+          ? [{ sessionId: info.id, pane: info.hostPane, ...(sessionFile ? { sessionFile } : {}) }]
+          : []);
+        void locateSessions(lookups)
           .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }));
         break;
       }

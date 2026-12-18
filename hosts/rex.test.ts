@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { HerdrClient, HerdrResult } from "./hosts/herdr/client.ts";
-import { createRexClient, openRexPane, resolveRexLocations } from "./rex-host.ts";
-import type { SessionInfo } from "./types.ts";
+import type { HostLookup } from "./host.ts";
+import type { HerdrClient, HerdrResult } from "./herdr/client.ts";
+import { createRexClient, locateRex, openRexPane } from "./rex.ts";
 
 const CALLER = "block:01a285b2-77b1-715e-b9b6-c628219609cf";
 const NEW_BLOCK = "block:01a285b7-d89b-70b7-9e6b-c6089d9ca891";
@@ -15,8 +15,8 @@ function recordingClient(reply: (args: string[]) => HerdrResult<unknown>): Herdr
   return { calls, async run<T>(args: string[]) { calls.push(args); return reply(args) as HerdrResult<T>; } };
 }
 
-function session(id: string, rexBlockId?: string): SessionInfo {
-  return { id, name: id, cwd: "/repo", model: "test", pid: 1, startedAt: 1, lastActivity: 1, ...(rexBlockId ? { hostPane: { kind: "rex", id: rexBlockId } } : {}) };
+function session(sessionId: string, blockId: string): HostLookup {
+  return { sessionId, pane: { kind: "rex", id: blockId } };
 }
 
 // Trimmed from `rex session inspect <block> --json`, Rex 0.1.0-preview.25.
@@ -48,7 +48,7 @@ test("openRexPane splits the caller's block, not the focused one, and types pi i
 
   const launched = await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", client: rex });
 
-  assert.deepEqual(launched, { paneId: NEW_BLOCK, projectRoot: "/repo", command: "pi" });
+  assert.equal(launched, NEW_BLOCK);
   assert.deepEqual(rex.calls, [
     ["--autostart=false", "split", "-s", CALLER, "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
     ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"],
@@ -76,7 +76,7 @@ test("openRexPane opens a tab in the caller's session, or a new session, by plac
 
   rex.calls.length = 0;
   const launched = await openRexPane({ blockId: CALLER, projectRoot: "/dev/--repo", command: "pi", placement: "space", client: rex });
-  assert.equal(launched.paneId, NEW_BLOCK);
+  assert.equal(launched, NEW_BLOCK);
   // Rex reads a label starting with "-" as an option.
   assert.deepEqual(rex.calls[0], ["--autostart=false", "new", "repo", "-c", "/dev/--repo", "--json"]);
 });
@@ -98,9 +98,9 @@ test("openRexPane closes the new block when Pi can't be started in it", async ()
   assert.deepEqual(rex.calls.at(-1), ["--autostart=false", "block", "close", "-s", NEW_BLOCK, NEW_BLOCK]);
 });
 
-test("resolveRexLocations reads each block's session and window live", async () => {
+test("locateRex reads each block's session and window live", async () => {
   const rex = recordingClient(() => ({ ok: true, data: inspected }));
-  const located = await resolveRexLocations([session("hosted", CALLER), session("plain")], { client: rex, now: () => 7 });
+  const located = await locateRex([session("hosted", CALLER)], { client: rex, now: () => 7 });
 
   assert.deepEqual(rex.calls, [["--autostart=false", "session", "inspect", CALLER, "--json"]]);
   assert.deepEqual([...located], [["hosted", {
@@ -113,13 +113,13 @@ test("resolveRexLocations reads each block's session and window live", async () 
   }]]);
 });
 
-test("resolveRexLocations does not run Rex when no session is in a Rex block", async () => {
+test("locateRex does not run Rex when no session is in a Rex block", async () => {
   const rex = recordingClient(() => { throw new Error("must not run"); });
-  assert.equal((await resolveRexLocations([session("plain")], { client: rex })).size, 0);
+  assert.equal((await locateRex([], { client: rex })).size, 0);
   assert.deepEqual(rex.calls, []);
 });
 
-test("resolveRexLocations reports a closed block, a stopped server and a missing rex", async () => {
+test("locateRex reports a closed block, a stopped server and a missing rex", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-"));
   const previous = process.env.REX_BIN;
   // Messages and exit codes recorded from Rex 0.1.0-preview.25.
@@ -131,7 +131,7 @@ test("resolveRexLocations reports a closed block, a stopped server and a missing
   };
   const reason = async (bin: string) => {
     process.env.REX_BIN = bin;
-    const located = (await resolveRexLocations([session("hosted", CALLER)], { client: createRexClient() })).get("hosted");
+    const located = (await locateRex([session("hosted", CALLER)], { client: createRexClient() })).get("hosted");
     return located?.status === "unavailable" ? located.reason : located?.status;
   };
   try {
@@ -146,15 +146,15 @@ test("resolveRexLocations reports a closed block, a stopped server and a missing
   }
 });
 
-test("resolveRexLocations reports a block that is in no window as missing", async () => {
+test("locateRex reports a block that is in no window as missing", async () => {
   const rex = recordingClient(() => ({ ok: true, data: { ...inspected, windows: inspected.windows.slice(0, 1) } }));
-  const located = (await resolveRexLocations([session("hosted", CALLER)], { client: rex })).get("hosted");
+  const located = (await locateRex([session("hosted", CALLER)], { client: rex })).get("hosted");
   assert.equal(located?.status === "unavailable" && located.reason, "pane_missing");
 });
 
-test("resolveRexLocations reports an answer missing the fields it reads as invalid", async () => {
+test("locateRex reports an answer missing the fields it reads as invalid", async () => {
   const reason = async (data: unknown) => {
-    const located = (await resolveRexLocations([session("hosted", CALLER)], { client: recordingClient(() => ({ ok: true, data })) })).get("hosted");
+    const located = (await locateRex([session("hosted", CALLER)], { client: recordingClient(() => ({ ok: true, data })) })).get("hosted");
     return located?.status === "unavailable" ? located.reason : located?.status;
   };
   assert.equal(await reason({ windows: [] }), "invalid_response");

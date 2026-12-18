@@ -728,12 +728,13 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use pi-interco
 ├── types.ts              # SessionInfo, Message, protocol types
 ├── config.ts             # Config loading
 ├── handover.ts           # Session handover summary and header
-├── project-agent.ts      # Project root, Pi command, cwd target resolution and the wait for a new session
+├── project-agent.ts      # Opening a project pane: root, Pi command, cwd targets, the wait for the new session
 ├── hosts/
+│   ├── host.ts           # The contract every multiplexer adapter implements
+│   ├── index.ts          # The host list: detection, names, live locations
 │   ├── cli.ts            # Runs a multiplexer's CLI
-│   └── herdr/            # Herdr TUI and app: client, pane opening, live locations
-├── pane-host.ts          # Host adapters: detection, project panes, live locations
-├── rex-host.ts           # Rex project-pane launch and block location
+│   ├── herdr/            # Herdr TUI and app
+│   └── rex.ts            # Rex
 ├── broker/
 │   ├── broker.ts         # Broker process
 │   ├── client.ts         # IntercomClient class

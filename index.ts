@@ -34,8 +34,10 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
-import { resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
-import { currentHostPane, herdrAliases, HOST_NAMES, openProjectPane, sessionLocation } from "./pane-host.ts";
+import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { registrationHostFields } from "./broker/host-fields.ts";
+import { currentHost } from "./hosts/index.ts";
+import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -658,20 +660,13 @@ function sessionDeliveryTarget(session: SessionInfo, sessions: SessionInfo[]): D
     label: formatSessionLabel(session, duplicateSessionNames(sessions), sessionIdPrefixes(sessions).get(session.id)),
   };
 }
-function formatPaneLocation(session: SessionInfo): string {
-  const location = sessionLocation(session);
-  if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : "";
-  const host = HOST_NAMES[location.kind] ?? location.kind;
-  if (location.status === "unavailable") return `${host} location unavailable: ${location.reason} (pane ${location.paneId})`;
-  return `${host} ${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / pane ${location.paneId}`;
-}
 function formatSessionListRow(session: SessionInfo, currentCwd: string, isSelf: boolean, idPrefix: string): string {
   const name = session.name || "Unnamed session";
   const tags = [isSelf ? "self" : session.cwd === currentCwd ? "same cwd" : undefined, session.status]
     .filter((tag): tag is string => Boolean(tag));
   const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
   const pane = session.tmuxPane ? ` · tmux ${session.tmuxPane}` : "";
-  const paneLocation = formatPaneLocation(session);
+  const paneLocation = locationText(session, "full");
   const location = paneLocation ? ` · ${paneLocation}` : "";
   return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${location}${suffix}`;
 }
@@ -1064,8 +1059,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // the broker resolves both against a fresh snapshot. The Herdr app's
     // herdr-core terminal address is stable across moves. Workspace and tab are
     // never registered. A Rex block ID is stable across moves.
-    const hostPane = currentHostPane();
-    const herdrSessionPath = hostPane?.kind === "herdr-tui" ? liveContext.sessionManager.getSessionFile() : undefined;
+    // A getter: only a host that joins on the session file (the Herdr TUI) reads it.
+    const detected = currentHost(process.env, { get sessionFile() { return liveContext.sessionManager.getSessionFile(); } });
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1075,8 +1070,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       lastActivity: Date.now(),
       status: currentStatus(),
       ...(tmuxPane ? { tmuxPane } : {}),
-      ...(hostPane ? { hostPane, ...herdrAliases(hostPane) } : {}),
-      ...(herdrSessionPath ? { herdrSessionPath } : {}),
+      ...registrationHostFields(detected),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
@@ -2786,7 +2780,7 @@ Usage:
             const otherSessions = sessions.filter((s) => {
               if (s.id === mySessionId) return false;
               if (!location) return true;
-              const place = sessionLocation(s);
+              const place = s.hostLocation;
               return place?.status === "current"
                 && (!workspaceId || place.workspace.id === workspaceId)
                 && (!tabId || place.tab.id === tabId);

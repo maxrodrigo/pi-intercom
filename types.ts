@@ -31,20 +31,21 @@ export type HerdrLocation =
       detail?: string;
     };
 
-/** A multiplexer that can host a Pi session's pane. */
-export type HostKind = "herdr-tui" | "herdr-app" | "rex";
-
-/** The pane a session runs in: Herdr TUI pane alias, herdr-core terminal address, or Rex block ID. */
+/**
+ * The pane a session runs in, in its host's own form: `kind` names the host
+ * ("herdr-tui", "herdr-app", "rex"), `id` the pane. Any kind is accepted, so a
+ * newer peer's host doesn't get its registration or roster refused.
+ */
 export interface HostPane {
-  kind: HostKind;
+  kind: string;
   id: string;
 }
 
-/** A hosted session's live place. Rex maps session, window and block onto workspace, tab and pane. */
+/** A hosted session's live place. Each host maps its own levels onto workspace, tab and pane. */
 export type HostLocation =
   | {
       status: "current";
-      kind: HostKind;
+      kind: string;
       workspace: { id: string; label: string };
       tab: { id: string; label: string };
       paneId: string;
@@ -53,9 +54,10 @@ export type HostLocation =
     }
   | {
       status: "unavailable";
-      kind: HostKind;
+      kind: string;
       paneId: string;
-      reason: "herdr_unavailable" | "rex_unavailable" | "unsupported" | "command_failed" | "pane_missing" | "invalid_response";
+      /** Each host says why in its own words, such as "pane_missing" or "rex_unavailable". */
+      reason: string;
       detail?: string;
     };
 

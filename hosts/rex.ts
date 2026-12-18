@@ -1,9 +1,6 @@
 import { basename } from "node:path";
-import type { ProjectPlacement } from "./config.ts";
-import type { PaneHost } from "./pane-host.ts";
-import { createHerdrClient, type HerdrClient, type HerdrResult } from "./hosts/herdr/client.ts";
-import { projectCommand, resolveProjectRoot, type ProjectPaneLaunch } from "./project-agent.ts";
-import type { HostLocation, SessionInfo } from "./types.ts";
+import type { HostLocation, HostLookup, PaneHost, ProjectPlacement } from "./host.ts";
+import { createHerdrClient, type HerdrClient, type HerdrResult } from "./herdr/client.ts";
 
 const REX_MISSING = "Rex's 'rex' command is not on PATH. Install Rex or set REX_BIN.";
 // A missing server must fail: an autostarted one is empty and lacks the caller's block.
@@ -37,7 +34,7 @@ export async function openRexPane(input: {
   placement?: ProjectPlacement;
   client?: HerdrClient;
   signal?: AbortSignal;
-}): Promise<ProjectPaneLaunch> {
+}): Promise<string> {
   const client = input.client ?? createRexClient();
   // Rex reads a label that starts with "-" as an option.
   const label = basename(input.projectRoot).replace(/^-+/, "");
@@ -65,7 +62,7 @@ export async function openRexPane(input: {
     await client.run([NO_AUTOSTART, "block", "close", "-s", blockId, blockId], { timeoutMs: 5_000 });
     throw new Error(formatRexError(started.error));
   }
-  return { paneId: blockId, projectRoot: input.projectRoot, command: input.command };
+  return blockId;
 }
 
 type BlockView = { block_id?: unknown };
@@ -113,36 +110,31 @@ async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: nu
 }
 
 /**
- * Resolve Rex-hosted sessions against live Rex state, one
+ * Locate Rex-hosted sessions against live Rex state, one
  * `rex session inspect` per block. Never cached: the next list sees a move.
  */
-export async function resolveRexLocations(
-  sessions: SessionInfo[],
+export async function locateRex(
+  sessions: readonly HostLookup[],
   options: { client?: HerdrClient; now?: () => number } = {},
 ): Promise<Map<string, HostLocation>> {
-  const hosted = sessions.flatMap((session) => session.hostPane?.kind === "rex" ? [{ id: session.id, blockId: session.hostPane.id }] : []);
-  if (hosted.length === 0) return new Map();
+  if (sessions.length === 0) return new Map();
   const client = options.client ?? createRexClient();
   const refreshedAt = (options.now ?? Date.now)();
-  const blockIds = [...new Set(hosted.map((session) => session.blockId))];
+  const blockIds = [...new Set(sessions.map((session) => session.pane.id))];
   const located = new Map(await Promise.all(blockIds.map(async (blockId) => [blockId, await locateBlock(client, blockId, refreshedAt)] as const)));
-  return new Map(hosted.map((session) => [session.id, located.get(session.blockId)!]));
+  return new Map(sessions.map((session) => [session.sessionId, located.get(session.pane.id)!]));
 }
 
 export const rexHost: PaneHost = {
   kinds: ["rex"],
+  name: "Rex",
+  // Rex's own short form, as `rex ls` prints it.
+  shortId: (id) => id.slice(-6),
   // Rex sets REX_BLOCK in every terminal it opens.
   detect: (env) => {
     const blockId = env.REX_BLOCK?.trim();
-    return blockId ? { kind: "rex", id: blockId } : undefined;
+    return blockId ? { pane: { kind: "rex", id: blockId } } : undefined;
   },
-  openProjectPane: (pane, input) => openRexPane({
-    blockId: pane.id,
-    projectRoot: resolveProjectRoot(input.cwd),
-    command: projectCommand(),
-    focus: input.focus,
-    placement: input.placement,
-    signal: input.signal,
-  }),
-  resolveLocations: (sessions) => resolveRexLocations(sessions),
+  open: (from, launch) => openRexPane({ ...launch, blockId: from.id }),
+  locate: (sessions) => locateRex(sessions),
 };

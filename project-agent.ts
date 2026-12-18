@@ -1,13 +1,15 @@
 import { realpathSync, statSync } from "fs";
 import { resolve } from "path";
+import type { ProjectPlacement } from "./config.ts";
 import { sameCwd } from "./cwd.ts";
+import { currentHost, hostFor, openOutsideAnyHost } from "./hosts/index.ts";
 import type { SessionInfo } from "./types.ts";
 
 const DEFAULT_PROJECT_AGENT_TIMEOUT_MS = 20_000;
 const DEFAULT_PROJECT_AGENT_POLL_MS = 250;
 
 export interface ProjectPaneLaunch {
-  /** Herdr TUI pane id, herdr-core terminal address under the Herdr app, or Rex block id. */
+  /** The new pane's ID, in its host's own form. */
   paneId: string;
   projectRoot: string;
   command: string;
@@ -24,7 +26,7 @@ export interface ListSessionsClient {
   listSessions(options?: { timeoutMs?: number }): Promise<SessionInfo[]>;
 }
 
-export function resolveProjectRoot(cwd: string): string {
+function resolveProjectRoot(cwd: string): string {
   const resolved = resolve(cwd);
   const stat = statSync(resolved);
   if (!stat.isDirectory()) {
@@ -72,8 +74,23 @@ export function resolveTargetInCwd(input: {
   return { kind: "missing", targetCwd: input.targetCwd, reason: `No intercom session matching "${target}" is connected in ${input.targetCwd}.` };
 }
 
-export function projectCommand(): string {
+function projectCommand(): string {
   return process.env.PI_INTERCOM_PI_BIN?.trim() || process.env.PI_BIN?.trim() || "pi";
+}
+
+/** Open a pane for a project in whichever host runs this session, and start Pi in it. */
+export async function openProjectPane(input: { cwd: string; focus?: boolean; placement: ProjectPlacement; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
+  const launch = {
+    projectRoot: resolveProjectRoot(input.cwd),
+    command: projectCommand(),
+    placement: input.placement,
+    focus: input.focus !== false,
+    signal: input.signal,
+  };
+  const detected = currentHost(process.env, {});
+  const host = detected && hostFor(detected.pane.kind);
+  const paneId = detected && host ? await host.open(detected.pane, launch) : await openOutsideAnyHost(launch);
+  return { paneId, projectRoot: launch.projectRoot, command: launch.command };
 }
 
 export async function waitForProjectSession(client: ListSessionsClient, input: {

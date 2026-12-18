@@ -1,7 +1,7 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import { HOST_NAMES, sessionLocation } from "../pane-host.ts";
+import { locationText } from "./host-display.ts";
 import type { SessionInfo } from "../types.ts";
 
 export function middleTruncate(text: string, maxWidth: number): string {
@@ -32,23 +32,6 @@ export function middleTruncate(text: string, maxWidth: number): string {
 
 export function shortSessionId(sessionId: string): string {
   return sessionId.slice(0, 8);
-}
-
-/**
- * Rex IDs run to 40 characters and the views are 88 wide, so they show Rex's
- * own short form, the last 6 characters, as `rex ls` does. `list` keeps full
- * IDs for its filters.
- */
-function viewId(kind: string, id: string): string {
-  return kind === "rex" ? id.slice(-6) : id;
-}
-
-export function paneLocationText(session: SessionInfo): string | undefined {
-  const location = sessionLocation(session);
-  if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
-  const id = (value: string) => viewId(location.kind, value);
-  if (location.status === "unavailable") return `${HOST_NAMES[location.kind] ?? location.kind} unavailable (${location.reason}, pane ${id(location.paneId)})`;
-  return `${location.workspace.label} [${id(location.workspace.id)}] / ${location.tab.label} [${id(location.tab.id)}] / ${id(location.paneId)}`;
 }
 
 function sessionTitle(session: SessionInfo, options?: { self?: boolean; sameCwd?: boolean }): string {
@@ -143,7 +126,7 @@ export class SessionListOverlay implements Component {
     lines.push(row());
     lines.push(row(`  ${this.theme.fg("dim", sessionTitle(this.currentSession, { self: true }))}`));
     lines.push(row(`  ${this.theme.fg("dim", `${middleTruncate(this.currentSession.cwd, Math.max(8, contentWidth - 4))} • ${this.currentSession.model}`)}`));
-    const currentLocation = paneLocationText(this.currentSession);
+    const currentLocation = locationText(this.currentSession, "compact");
     if (currentLocation) lines.push(row(`  ${this.theme.fg("dim", currentLocation)}`));
     if (this.pool) lines.push(row(`  ${this.theme.fg("dim", `Pool: ${this.pool}`)}`));
     lines.push(row());
@@ -170,8 +153,8 @@ export class SessionListOverlay implements Component {
 
         lines.push(row(`${prefix}${isSelected ? this.theme.fg("accent", title) : title}`));
         lines.push(row(`  ${this.theme.fg("dim", pathText)}`));
-        const locationText = paneLocationText(session);
-        if (locationText) lines.push(row(`  ${this.theme.fg("dim", locationText)}`));
+        const placeText = locationText(session, "compact");
+        if (placeText) lines.push(row(`  ${this.theme.fg("dim", placeText)}`));
         if (index < endIndex - 1) {
           lines.push(row());
         }
