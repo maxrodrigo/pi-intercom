@@ -1,6 +1,5 @@
 import { basename } from "node:path";
-import { sameCwd } from "../../cwd.ts";
-import type { ProjectPlacement } from "../host.ts";
+import { sameCwd, type ProjectPlacement } from "../host.ts";
 import { APP_MISSING, createHerdrClient, error, HC_MISSING, type HerdrClient, type HerdrErrorCode, type HerdrResult } from "./client.ts";
 
 /** Which Herdr hosts this process. The TUI wins when nested inside an app terminal. */

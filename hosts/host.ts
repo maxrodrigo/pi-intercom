@@ -3,6 +3,7 @@ import type { HostLocation, HostPane } from "../types.ts";
 
 // Adapters take these from here, so they import nothing else of pi-intercom's.
 export type { HostLocation, HostPane, ProjectPlacement };
+export { sameCwd } from "../cwd.ts";
 
 /** What a host found about the process it runs: its pane, and data only the broker sees. */
 export interface DetectedPane {
