@@ -34,21 +34,14 @@ export function shortHostId(kind: string, id: string): string {
 }
 
 /**
- * Locate every session a host here knows, each host in parallel. A host that
- * throws makes its sessions unavailable, not the roster; never cached.
+ * Locate every session a host here knows, each host in parallel; a kind no
+ * host here registers gets no location. Never cached. A host reports its
+ * failures as unavailable locations, so this doesn't reject.
  */
 export async function locateSessions(sessions: readonly HostLookup[]): Promise<Map<string, HostLocation>> {
   const located = await Promise.all(HOSTS.map(async (host) => {
     const mine = sessions.filter((session) => host.kinds.includes(session.pane.kind));
-    if (mine.length === 0) return [];
-    try {
-      return [...await host.locate(mine)];
-    } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : String(cause);
-      return mine.map((session) => [session.sessionId, {
-        status: "unavailable", kind: session.pane.kind, paneId: session.pane.id, reason: "command_failed", detail,
-      }] as const);
-    }
+    return mine.length === 0 ? [] : [...await host.locate(mine)];
   }));
   return new Map(located.flat());
 }

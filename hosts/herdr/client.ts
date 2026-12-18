@@ -43,10 +43,9 @@ function normalizeCode(raw: unknown): HerdrErrorCode {
 }
 
 
-/** Runs a Herdr CLI and parses its JSON. `name` labels its errors; Rex uses this runner too. */
-export function createHerdrClient(options: { bin?: string; name?: string; missingMessage?: string } = {}): HerdrClient {
+/** Runs a Herdr CLI (herdr, hc or herdr-app) and reads its JSON. */
+export function createHerdrClient(options: { bin?: string; missingMessage?: string } = {}): HerdrClient {
   const bin = options.bin ?? process.env.HERDR_BIN ?? "herdr";
-  const name = options.name ?? "Herdr";
   const missingMessage = options.missingMessage ?? TUI_MISSING;
   return {
     async run<T>(args: string[], runOptions: { timeoutMs?: number; signal?: AbortSignal; textOk?: boolean } = {}): Promise<HerdrResult<T>> {
@@ -54,10 +53,10 @@ export function createHerdrClient(options: { bin?: string; name?: string; missin
       const outcome = await runCli(bin, args, { timeoutMs, signal: runOptions.signal });
       switch (outcome.status) {
         case "missing": return error("HERDR_UNAVAILABLE", missingMessage);
-        case "unstartable": return error("HERDR_UNAVAILABLE", `Failed to start ${name}: ${outcome.message}`);
-        case "failed": return error("HERDR_UNAVAILABLE", `Failed to run ${name}: ${outcome.message}`);
-        case "aborted": return error("TIMEOUT", `${name} command '${args.join(" ")}' was aborted.`);
-        case "timed_out": return error("TIMEOUT", `${name} command '${args.join(" ")}' timed out after ${timeoutMs}ms.`);
+        case "unstartable": return error("HERDR_UNAVAILABLE", `Failed to start Herdr: ${outcome.message}`);
+        case "failed": return error("HERDR_UNAVAILABLE", `Failed to run Herdr: ${outcome.message}`);
+        case "aborted": return error("TIMEOUT", `Herdr command '${args.join(" ")}' was aborted.`);
+        case "timed_out": return error("TIMEOUT", `Herdr command '${args.join(" ")}' timed out after ${timeoutMs}ms.`);
       }
       const { code: exitCode, stdout, stderr } = outcome;
       const parsed = parseLastJson(stdout) ?? (exitCode === 0 ? undefined : parseLastJson(stderr));
@@ -74,7 +73,7 @@ export function createHerdrClient(options: { bin?: string; name?: string; missin
         }
         return { ok: true, data: (runOptions.textOk ? stdout.trim() : {}) as T };
       }
-      const message = stderr.split(/\r?\n/).find((line) => line.trim())?.trim() ?? `${name} exited with code ${exitCode}.`;
+      const message = stderr.split(/\r?\n/).find((line) => line.trim())?.trim() ?? `Herdr exited with code ${exitCode}.`;
       return error("VALIDATION_ERROR", message, { exitCode });
     },
   };

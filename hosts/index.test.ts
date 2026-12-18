@@ -21,10 +21,10 @@ test("each host names itself and shortens its own IDs; an unknown kind is shown 
   assert.equal(shortHostId("tmux", "%1"), "%1");
 });
 
-test("locateSessions reports a host whose lookup throws, and keeps the other sessions", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-throws-"));
+test("locateSessions asks each host for its own sessions, and gives a kind no host registers no location", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-hosts-"));
   const bin = join(dir, "rex");
-  // An answer Rex never gives: a window that isn't an object makes the Rex lookup throw.
+  // An answer Rex never gives: the lookup reads it as invalid for that block, rather than failing.
   writeFileSync(bin, `#!/bin/sh\necho '{"session_id":"s","label":"l","windows":[null]}'\n`);
   chmodSync(bin, 0o755);
   const previous = process.env.REX_BIN;
@@ -32,8 +32,8 @@ test("locateSessions reports a host whose lookup throws, and keeps the other ses
   try {
     const located = await locateSessions([{ sessionId: "rex", pane: { kind: "rex", id: "block:a" } }, { sessionId: "newer", pane: { kind: "tmux", id: "%1" } }]);
     const rex = located.get("rex");
-    assert.equal(rex?.status === "unavailable" && rex.reason, "command_failed");
-    // A kind no host here registers gets no location, rather than one made up.
+    assert.equal(rex?.status === "unavailable" && rex.reason, "invalid_response");
+    // A newer peer's host: no location rather than one made up.
     assert.equal(located.has("newer"), false);
   } finally {
     if (previous === undefined) delete process.env.REX_BIN;

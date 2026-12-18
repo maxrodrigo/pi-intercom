@@ -1,30 +1,62 @@
 import { basename } from "node:path";
+import { runCli } from "./cli.ts";
 import type { HostLocation, HostLookup, PaneHost, ProjectPlacement } from "./host.ts";
-import { createHerdrClient, type HerdrClient, type HerdrResult } from "./herdr/client.ts";
 
 const REX_MISSING = "Rex's 'rex' command is not on PATH. Install Rex or set REX_BIN.";
 // A missing server must fail: an autostarted one is empty and lacks the caller's block.
 const NO_AUTOSTART = "--autostart=false";
 
-export function createRexClient(): HerdrClient {
-  return createHerdrClient({ bin: process.env.REX_BIN?.trim() || "rex", name: "Rex", missingMessage: REX_MISSING });
+type Reason = "rex_unavailable" | "pane_missing" | "command_failed" | "invalid_response";
+
+/** What one `rex` call came to: its parsed JSON when asked for, or why it failed. */
+export type RexResult = { ok: true; data: unknown } | { ok: false; reason: Reason; message: string };
+
+export type RunRex = (args: string[], options: { timeoutMs: number; signal?: AbortSignal; json: boolean }) => Promise<RexResult>;
+
+/** Run `rex` (or REX_BIN) without starting a server, and read its answer. */
+export const runRex: RunRex = async (args, options) => {
+  const outcome = await runCli(process.env.REX_BIN?.trim() || "rex", [NO_AUTOSTART, ...args], options);
+  const command = `Rex command '${args.join(" ")}'`;
+  switch (outcome.status) {
+    case "missing": return { ok: false, reason: "rex_unavailable", message: REX_MISSING };
+    case "unstartable": return { ok: false, reason: "command_failed", message: `Failed to start Rex: ${outcome.message}` };
+    case "failed": return { ok: false, reason: "command_failed", message: `Failed to run Rex: ${outcome.message}` };
+    case "aborted": return { ok: false, reason: "command_failed", message: `${command} was aborted.` };
+    case "timed_out": return { ok: false, reason: "command_failed", message: `${command} timed out after ${options.timeoutMs}ms.` };
+  }
+  if (outcome.code !== 0) {
+    const message = outcome.stderr.split(/\r?\n/).find((line) => line.trim())?.trim() ?? `Rex exited with code ${outcome.code}.`;
+    // Rex documents no exit codes; these match its messages for a missing server and an unknown block.
+    const reason = /no Rex server/i.test(message) ? "rex_unavailable" : /not found/i.test(message) ? "pane_missing" : "command_failed";
+    return { ok: false, reason, message };
+  }
+  if (!options.json) return { ok: true, data: undefined };
+  try {
+    return { ok: true, data: JSON.parse(outcome.stdout) };
+  } catch {
+    return { ok: false, reason: "invalid_response", message: `${command} printed no JSON.` };
+  }
+};
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-function formatRexError(input: { code: string; message: string }): string {
-  return `Rex project pane error (${input.code}): ${input.message}`;
+function records(value: unknown): Record<string, unknown>[] | undefined {
+  return Array.isArray(value) && value.every((item) => record(item)) ? value as Record<string, unknown>[] : undefined;
 }
 
 function firstBlock(value: unknown): string | undefined {
-  const ids = (value as { block_ids?: unknown } | undefined)?.block_ids;
+  const ids = record(value)?.block_ids;
   return Array.isArray(ids) && typeof ids[0] === "string" ? ids[0] : undefined;
 }
 
 /**
- * Open a shell for the project and type Pi into it, as Herdr's `pane run`
- * does, so a shell stays when Pi exits. A block started as `rex split -- pi`
- * closes when Pi exits. "pane" splits the caller's block to the right, "tab"
- * opens a tab in the caller's session, and "space" a new Rex session named
- * after the folder, which no client shows until one selects it.
+ * Open a shell for the project and type the command into it, so a shell stays
+ * when Pi exits; a block started as `rex split -- pi` closes when Pi exits.
+ * "pane" splits the caller's block to the right, "tab" opens a tab in the
+ * caller's session, and "space" a new Rex session named after the folder,
+ * which no client shows until one selects it.
  */
 export async function openRexPane(input: {
   blockId: string;
@@ -32,69 +64,55 @@ export async function openRexPane(input: {
   command: string;
   focus?: boolean;
   placement?: ProjectPlacement;
-  client?: HerdrClient;
+  run?: RunRex;
   signal?: AbortSignal;
 }): Promise<string> {
-  const client = input.client ?? createRexClient();
+  const rex = input.run ?? runRex;
   // Rex reads a label that starts with "-" as an option.
   const label = basename(input.projectRoot).replace(/^-+/, "");
   const labelArg = label ? [label] : [];
   const focus = `--focus=${input.focus !== false}`;
-  const run = (args: string[], timeoutMs = 15_000) => client.run<unknown>([NO_AUTOSTART, ...args], { timeoutMs, signal: input.signal });
+  const call = (args: string[], json: boolean) => rex(args, { timeoutMs: 15_000, signal: input.signal, json });
+  const fail = (message: string) => new Error(`Rex project pane error: ${message}`);
 
   // -b and -s take the caller's block: without them Rex uses whichever block or session has focus.
   const created = input.placement === "space"
-    ? await run(["new", ...labelArg, "-c", input.projectRoot, "--json"])
+    ? await call(["new", ...labelArg, "-c", input.projectRoot, "--json"], true)
     : input.placement === "tab"
-      ? await run(["window", "new", ...labelArg, "-s", input.blockId, "-c", input.projectRoot, focus, "--json"])
-      : await run(["split", "-s", input.blockId, "-b", input.blockId, "--split", "right", "-c", input.projectRoot, focus, "--json"]);
-  if (created.ok === false) throw new Error(formatRexError(created.error));
+      ? await call(["window", "new", ...labelArg, "-s", input.blockId, "-c", input.projectRoot, focus, "--json"], true)
+      : await call(["split", "-s", input.blockId, "-b", input.blockId, "--split", "right", "-c", input.projectRoot, focus, "--json"], true);
+  if (created.ok === false) throw fail(created.message);
   const blockId = input.placement === "space"
-    ? firstBlock((created.data as { initial_windows?: unknown[] }).initial_windows?.[0])
+    ? firstBlock(records(record(created.data)?.initial_windows)?.[0])
     : firstBlock(created.data);
-  if (!blockId) throw new Error("Rex project pane error (PANE_GONE): Rex returned no block id.");
+  if (!blockId) throw fail("Rex returned no block id.");
 
   // A block's full ID names its session, which may not be the caller's.
-  // One shell word, so a Pi path with spaces runs as the Herdr app runs it: as one argv entry.
-  const typed = await run(["send", "-s", blockId, "-b", blockId, "--", `'${input.command.replaceAll("'", "'\\''")}'`]);
-  const started = typed.ok ? await run(["send-key", "-s", blockId, "-b", blockId, "enter"]) : typed;
+  // One shell word, so a Pi path with spaces runs as one program.
+  const typed = await call(["send", "-s", blockId, "-b", blockId, "--", `'${input.command.replaceAll("'", "'\\''")}'`], false);
+  const started = typed.ok ? await call(["send-key", "-s", blockId, "-b", blockId, "enter"], false) : typed;
   if (started.ok === false) {
-    await client.run([NO_AUTOSTART, "block", "close", "-s", blockId, blockId], { timeoutMs: 5_000 });
-    throw new Error(formatRexError(started.error));
+    await rex(["block", "close", "-s", blockId, blockId], { timeoutMs: 5_000, json: false });
+    throw fail(started.message);
   }
   return blockId;
 }
 
-type BlockView = { block_id?: unknown };
-type SessionView = {
-  session_id?: unknown;
-  label?: unknown;
-  windows?: Array<{ window_id?: unknown; label?: unknown; layers?: Array<{ blocks?: BlockView[] }> }>;
-};
-
-type UnavailableReason = Extract<HostLocation, { status: "unavailable" }>["reason"];
-
-function unavailable(blockId: string, reason: UnavailableReason, detail?: string): HostLocation {
-  return { status: "unavailable", kind: "rex", paneId: blockId, reason, ...(detail ? { detail } : {}) };
+function unavailable(blockId: string, reason: Reason, detail: string): HostLocation {
+  return { status: "unavailable", kind: "rex", paneId: blockId, reason, detail };
 }
 
-// Rex documents no exit codes; these match its messages for a missing server and an unknown block.
-function failureReason(result: Extract<HerdrResult<unknown>, { ok: false }>): UnavailableReason {
-  if (result.error.code === "HERDR_UNAVAILABLE" || /no Rex server/i.test(result.error.message)) return "rex_unavailable";
-  if (/not found/i.test(result.error.message)) return "pane_missing";
-  return "command_failed";
-}
-
-async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: number): Promise<HostLocation> {
-  // A block's full ID names the session that holds it, and the ID survives
-  // moves between windows and sessions, so it is the join key.
-  const result = await client.run<SessionView>([NO_AUTOSTART, "session", "inspect", blockId, "--json"], { timeoutMs: 3_000 });
-  if (result.ok === false) return unavailable(blockId, failureReason(result), result.error.message);
-  const view = result.data;
-  if (typeof view.session_id !== "string" || typeof view.label !== "string" || !Array.isArray(view.windows)) {
+/** Where `rex session inspect <block> --json` says a block is; any answer it can't read is invalid for that block only. */
+function placeOf(blockId: string, inspected: RexResult, refreshedAt: number): HostLocation {
+  if (inspected.ok === false) return unavailable(blockId, inspected.reason, inspected.message);
+  const view = record(inspected.data);
+  const windows = records(view?.windows);
+  if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !windows) {
     return unavailable(blockId, "invalid_response", "rex session inspect omitted the session id, label or windows.");
   }
-  const window = view.windows.find((item) => item.layers?.some((layer) => layer.blocks?.some((block) => block.block_id === blockId)));
+  const holds = (window: Record<string, unknown>) => (records(window.layers) ?? [])
+    .some((layer) => (records(layer.blocks) ?? []).some((block) => block.block_id === blockId));
+  const window = windows.find(holds);
   if (!window) return unavailable(blockId, "pane_missing", "The block is not placed in any window of its session.");
   if (typeof window.window_id !== "string" || typeof window.label !== "string") {
     return unavailable(blockId, "invalid_response", "rex session inspect omitted the window id or label.");
@@ -109,19 +127,35 @@ async function locateBlock(client: HerdrClient, blockId: string, refreshedAt: nu
   };
 }
 
+// Every client's heartbeat is a list: lists in flight together share one inspect per block. Nothing is kept after it ends.
+const inFlight = new Map<string, Promise<RexResult>>();
+
+function inspect(blockId: string): Promise<RexResult> {
+  const pending = inFlight.get(blockId);
+  if (pending) return pending;
+  // A block's full ID names the session that holds it, and the ID survives
+  // moves between windows and sessions, so it is the join key.
+  const started = runRex(["session", "inspect", blockId, "--json"], { timeoutMs: 3_000, json: true });
+  inFlight.set(blockId, started);
+  void started.finally(() => inFlight.delete(blockId));
+  return started;
+}
+
 /**
- * Locate Rex-hosted sessions against live Rex state, one
- * `rex session inspect` per block. Never cached: the next list sees a move.
+ * Locate Rex-hosted sessions against live Rex state, one `rex session
+ * inspect` per block. Never cached: the next list sees a move.
  */
 export async function locateRex(
   sessions: readonly HostLookup[],
-  options: { client?: HerdrClient; now?: () => number } = {},
+  options: { run?: RunRex; now?: () => number } = {},
 ): Promise<Map<string, HostLocation>> {
-  if (sessions.length === 0) return new Map();
-  const client = options.client ?? createRexClient();
   const refreshedAt = (options.now ?? Date.now)();
+  // An injected runner stays isolated, for tests; only the real one shares in-flight inspects.
+  const read = options.run
+    ? (blockId: string) => options.run!(["session", "inspect", blockId, "--json"], { timeoutMs: 3_000, json: true })
+    : inspect;
   const blockIds = [...new Set(sessions.map((session) => session.pane.id))];
-  const located = new Map(await Promise.all(blockIds.map(async (blockId) => [blockId, await locateBlock(client, blockId, refreshedAt)] as const)));
+  const located = new Map(await Promise.all(blockIds.map(async (blockId) => [blockId, placeOf(blockId, await read(blockId), refreshedAt)] as const)));
   return new Map(sessions.map((session) => [session.sessionId, located.get(session.pane.id)!]));
 }
 
