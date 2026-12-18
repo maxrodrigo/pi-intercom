@@ -34,10 +34,6 @@ export function shortSessionId(sessionId: string): string {
   return sessionId.slice(0, 8);
 }
 
-// The views are 88 wide and indent a location by 2 inside their border.
-const VIEW_LOCATION_WIDTH = 80;
-const VIEW_LABEL_WIDTH = 24;
-
 /**
  * Rex IDs run to 40 characters and the views are 88 wide, so they show Rex's
  * own short form, the last 6 characters, as `rex ls` does. `list` keeps full
@@ -52,11 +48,7 @@ export function paneLocationText(session: SessionInfo): string | undefined {
   if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
   const id = (value: string) => viewId(location.kind, value);
   if (location.status === "unavailable") return `${HOST_NAMES[location.kind] ?? location.kind} unavailable (${location.reason}, pane ${id(location.paneId)})`;
-  const text = (label: (value: string) => string) =>
-    `${label(location.workspace.label)} [${id(location.workspace.id)}] / ${label(location.tab.label)} [${id(location.tab.id)}] / ${id(location.paneId)}`;
-  const full = text((value) => value);
-  // Only a row too long for the view has its labels cut, in the middle, so the IDs stay on it.
-  return visibleWidth(full) <= VIEW_LOCATION_WIDTH ? full : text((value) => middleTruncate(value, VIEW_LABEL_WIDTH));
+  return `${location.workspace.label} [${id(location.workspace.id)}] / ${location.tab.label} [${id(location.tab.id)}] / ${id(location.paneId)}`;
 }
 
 function sessionTitle(session: SessionInfo, options?: { self?: boolean; sameCwd?: boolean }): string {
