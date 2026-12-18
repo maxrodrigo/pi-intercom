@@ -1499,6 +1499,33 @@ test("broker resolves Rex blocks live, and list filters by Rex session and windo
   }
 });
 
+test("a session in a Herdr app terminal registers hostPane and the older herdrTerminalId, which an older broker reads", { concurrency: false }, async () => {
+  const setup = await setupClients();
+  const harness = createExtensionHarness("herdr-registrant", { sessionId: "herdr-registrant-session" });
+  const sent: Array<Record<string, unknown>> = [];
+  const connect = IntercomClient.prototype.connect;
+  // Records what the extension sends; the broker this test runs rewrites the older fields itself, as v0.19.0's wouldn't.
+  IntercomClient.prototype.connect = function (this: InstanceType<typeof IntercomClient>, registration: unknown, ...rest: unknown[]) {
+    sent.push(registration as Record<string, unknown>);
+    return (connect as (...args: unknown[]) => Promise<void>).call(this, registration, ...rest);
+  } as typeof connect;
+  try {
+    await withEnv("HC_TERMINAL_ID", "t7", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "herdr-registrant");
+    });
+    const registration = sent.find((item) => item.name === "herdr-registrant");
+    assert.deepEqual(registration?.hostPane, { kind: "herdr-app", id: "t7" });
+    assert.equal(registration?.herdrTerminalId, "t7");
+  } finally {
+    IntercomClient.prototype.connect = connect;
+    await harness.emitLifecycle("session_shutdown");
+    await setup.cleanup();
+  }
+});
+
 test("in a Rex block, /handover to a project path splits beside the caller, starts Pi and delivers", { concurrency: false }, async () => {
   const rex = rexFixture({});
   const project = realpathSync(mkdtempSync(path.join(tmpdir(), "rex-handover-")));
@@ -1576,7 +1603,7 @@ test("in a Rex block, send with openProjectPaneIfMissing opens the configured ta
       assert.deepEqual(opened, [
         // Rex reads a label starting with "-" as an option, so the folder's leading dashes are dropped.
         ["window", "new", path.basename(project).replace(/^-+/, ""), "-s", "block:caller", "-c", project, "--focus=false", "--json"],
-        ["send", "-s", "block:new", "-b", "block:new", "--", "pi"],
+        ["send", "-s", "block:new", "-b", "block:new", "--", "'pi'"],
         ["send-key", "-s", "block:new", "-b", "block:new", "enter"],
       ]);
     })));
@@ -1787,7 +1814,8 @@ test("broker disconnects a connection that exceeds the local rate limit", { conc
 
   try {
     raw.socket.on("error", () => undefined);
-    const closed = once(raw.socket, "close");
+    // events.once rejects on "error": a reset is also the broker disconnecting, so wait for "close" alone.
+    const closed = new Promise((resolve) => raw.socket.once("close", resolve));
     for (let i = 0; i < 300; i += 1) {
       raw.writeMessage(raw.socket, { type: "list", requestId: `flood-${i}` });
     }

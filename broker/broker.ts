@@ -708,15 +708,7 @@ class IntercomBroker {
             .map(session => [session.info.id, session.herdrSessionPath!] as const),
         );
         void resolveHostLocations(sessions, { sessionPaths: herdrSessionPaths })
-          .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }))
-          .catch((cause) => {
-            // The roster still answers; each hosted session says why it has no location.
-            const detail = cause instanceof Error ? cause.message : String(cause);
-            const failed = new Map(sessions.flatMap((session) => session.hostPane
-              ? [[session.id, { status: "unavailable" as const, kind: session.hostPane.kind, paneId: session.hostPane.id, reason: "command_failed" as const, detail }] as const]
-              : []));
-            writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, failed) });
-          });
+          .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }));
         break;
       }
 

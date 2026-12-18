@@ -57,7 +57,8 @@ export async function openRexPane(input: {
   if (!blockId) throw new Error("Rex project pane error (PANE_GONE): Rex returned no block id.");
 
   // A block's full ID names its session, which may not be the caller's.
-  const typed = await run(["send", "-s", blockId, "-b", blockId, "--", input.command]);
+  // One shell word, so a Pi path with spaces runs as the Herdr app runs it: as one argv entry.
+  const typed = await run(["send", "-s", blockId, "-b", blockId, "--", `'${input.command.replaceAll("'", "'\\''")}'`]);
   const started = typed.ok ? await run(["send-key", "-s", blockId, "-b", blockId, "enter"]) : typed;
   if (started.ok === false) {
     await client.run([NO_AUTOSTART, "block", "close", "-s", blockId, blockId], { timeoutMs: 5_000 });

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { currentHostPane, herdrAliases, hostPaneOf, sessionLocation, withLocations } from "./pane-host.ts";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { currentHostPane, herdrAliases, hostPaneOf, resolveHostLocations, sessionLocation, withLocations } from "./pane-host.ts";
 import type { HostLocation, SessionInfo } from "./types.ts";
 
 function session(id: string, extra: Partial<SessionInfo> = {}): SessionInfo {
@@ -52,4 +55,24 @@ test("sessionLocation reads an older broker's herdrLocation", () => {
   assert.deepEqual(sessionLocation(session("old", { herdrPaneId: "p1", herdrLocation })), herdrCurrent);
   assert.equal(sessionLocation(session("old", { herdrLocation: { status: "not_hosted" } })), undefined);
   assert.deepEqual(sessionLocation(session("new", { hostLocation: rexCurrent })), rexCurrent);
+});
+
+test("resolveHostLocations reports a host whose lookup throws, and keeps the roster", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-throws-"));
+  const bin = join(dir, "rex");
+  // An answer Rex never gives: a window that isn't an object makes the Rex lookup throw.
+  writeFileSync(bin, `#!/bin/sh\necho '{"session_id":"s","label":"l","windows":[null]}'\n`);
+  chmodSync(bin, 0o755);
+  const previous = process.env.REX_BIN;
+  process.env.REX_BIN = bin;
+  try {
+    const located = await resolveHostLocations([session("rex", { hostPane: { kind: "rex", id: "block:a" } }), session("plain")], { sessionPaths: new Map() });
+    const rex = located.get("rex");
+    assert.equal(rex?.status === "unavailable" && rex.reason, "command_failed");
+    assert.equal(located.has("plain"), false);
+  } finally {
+    if (previous === undefined) delete process.env.REX_BIN;
+    else process.env.REX_BIN = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

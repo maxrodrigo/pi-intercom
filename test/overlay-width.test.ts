@@ -91,3 +91,21 @@ test("compose overlay moves the cursor with arrow keys and scrolls long messages
   overlay.handleInput("\r");
   assert.deepEqual(sent, [`${"a".repeat(100)}XEND`]);
 });
+
+test("session list overlay shows a Rex session's location, and why it has none", () => {
+  const rex: SessionInfo = {
+    ...session,
+    id: "session-rex-1",
+    hostPane: { kind: "rex", id: "block:a" },
+    hostLocation: { status: "current", kind: "rex", workspace: { id: "session:a", label: "inbox" }, tab: { id: "window:a", label: "Editor" }, paneId: "block:a", refreshedAt: 1 },
+  };
+  const gone: SessionInfo = {
+    ...session,
+    id: "session-rex-2",
+    hostPane: { kind: "rex", id: "block:b" },
+    hostLocation: { status: "unavailable", kind: "rex", paneId: "block:b", reason: "pane_missing" },
+  };
+  const text = new SessionListOverlay(theme as any, keybindings as any, rex, [rex, gone], () => {}).render(200).join("\n");
+  assert.match(text, /inbox \[session:a\] \/ Editor \[window:a\] \/ block:a/);
+  assert.match(text, /Rex unavailable \(pane_missing, pane block:b\)/);
+});

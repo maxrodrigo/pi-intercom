@@ -51,7 +51,7 @@ test("openRexPane splits the caller's block, not the focused one, and types pi i
   assert.deepEqual(launched, { paneId: NEW_BLOCK, projectRoot: "/repo", command: "pi" });
   assert.deepEqual(rex.calls, [
     ["--autostart=false", "split", "-s", CALLER, "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
-    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "pi"],
+    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"],
     ["--autostart=false", "send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
   ]);
 
@@ -70,7 +70,7 @@ test("openRexPane opens a tab in the caller's session, or a new session, by plac
   await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "tab", focus: false, client: rex });
   assert.deepEqual(rex.calls, [
     ["--autostart=false", "window", "new", "repo", "-s", CALLER, "-c", "/dev/repo", "--focus=false", "--json"],
-    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "pi"],
+    ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"],
     ["--autostart=false", "send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
   ]);
 
@@ -79,6 +79,12 @@ test("openRexPane opens a tab in the caller's session, or a new session, by plac
   assert.equal(launched.paneId, NEW_BLOCK);
   // Rex reads a label starting with "-" as an option.
   assert.deepEqual(rex.calls[0], ["--autostart=false", "new", "repo", "-c", "/dev/--repo", "--json"]);
+});
+
+test("openRexPane types the Pi command as one shell word", async () => {
+  const rex = recordingClient((args) => args[1] === "split" ? { ok: true, data: { block_ids: [NEW_BLOCK] } } : { ok: true, data: {} });
+  await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "/opt/my tools/it's pi", client: rex });
+  assert.deepEqual(rex.calls[1]!.at(-1), "'/opt/my tools/it'\\''s pi'");
 });
 
 test("openRexPane closes the new block when Pi can't be started in it", async () => {
