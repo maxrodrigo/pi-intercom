@@ -1,5 +1,5 @@
 import { notHostedNote } from "../broker/host-fields.ts";
-import { hostName, shortHostId } from "../hosts/index.ts";
+import { HOST_ERROR, hostName, shortHostId } from "../hosts/index.ts";
 import type { SessionInfo } from "../types.ts";
 
 /**
@@ -13,9 +13,11 @@ export function locationText(session: SessionInfo, mode: "full" | "compact"): st
   const name = hostName(location.kind);
   const id = (value: string) => mode === "full" ? value : shortHostId(location.kind, value);
   if (location.status === "unavailable") {
+    // A host_error is a bug in that host's adapter; its message shows nowhere else.
+    const error = location.reason === HOST_ERROR && location.detail ? `: ${location.detail}` : "";
     return mode === "full"
-      ? `${name} location unavailable: ${location.reason} (pane ${location.paneId})`
-      : `${name} unavailable (${location.reason}, pane ${id(location.paneId)})`;
+      ? `${name} location unavailable: ${location.reason} (pane ${location.paneId})${error}`
+      : `${name} unavailable (${location.reason}, pane ${id(location.paneId)})${error}`;
   }
   const place = `${location.workspace.label} [${id(location.workspace.id)}] / ${location.tab.label} [${id(location.tab.id)}]`;
   return mode === "full" ? `${name} ${place} / pane ${location.paneId}` : `${place} / ${id(location.paneId)}`;

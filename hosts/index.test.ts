@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { currentHost, hostName, locateSessions, shortHostId } from "./index.ts";
+import type { PaneHost } from "./host.ts";
+import { createHostRegistry, currentHost, hostName, locateSessions, shortHostId } from "./index.ts";
+import { locationText } from "../ui/host-display.ts";
 import { openProjectPane } from "../project-agent.ts";
 
 test("currentHost picks by policy: Herdr TUI, then Herdr app, then Rex", () => {
@@ -39,6 +41,35 @@ test("locateSessions asks each host for its own sessions, and gives a kind no ho
     if (previous === undefined) delete process.env.REX_BIN;
     else process.env.REX_BIN = previous;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an adapter that throws gets a host_error for its sessions, shown where locations are read, and the others are still located", async () => {
+  const fake = (name: string, kind: string, locate: PaneHost["locate"]): PaneHost => ({
+    kinds: [kind], name, detect: () => undefined, open: () => assert.fail("not opened here"), locate,
+  });
+  const registry = createHostRegistry([
+    fake("Broken", "broken", async () => { throw new TypeError("cannot read properties of undefined"); }),
+    fake("Working", "working", async (sessions) => new Map(sessions.map((session) => [session.sessionId, {
+      status: "current", kind: "working", workspace: { id: "w", label: "W" }, tab: { id: "t", label: "T" }, paneId: session.pane.id, refreshedAt: 1,
+    }] as const))),
+  ], () => assert.fail("not opened here"));
+  const errors: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args); };
+  try {
+    const located = await registry.locateSessions([
+      { sessionId: "a", pane: { kind: "broken", id: "p1" } },
+      { sessionId: "b", pane: { kind: "working", id: "p2" } },
+    ]);
+    assert.deepEqual(located.get("a"), { status: "unavailable", kind: "broken", paneId: "p1", reason: "host_error", detail: "TypeError: cannot read properties of undefined" });
+    assert.equal(located.get("b")?.status, "current");
+    assert.match(String(errors[0]?.[0]), /Broken failed to locate sessions/);
+
+    const session = { id: "a", cwd: "/repo", model: "m", pid: 1, startedAt: 1, lastActivity: 1, hostLocation: located.get("a")! };
+    assert.equal(locationText(session, "full"), "broken location unavailable: host_error (pane p1): TypeError: cannot read properties of undefined");
+  } finally {
+    console.error = consoleError;
   }
 });
 
