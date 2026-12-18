@@ -163,6 +163,27 @@ test("loadConfig rejects invalid busyDelivery values", async () => {
   }
 });
 
+test("loadConfig reads projectPlacement, falling back to herdr.projectPlacement", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
+  const write = (value: unknown) => writeFileSync(join(root, "intercom", "config.json"), JSON.stringify(value));
+  try {
+    mkdirSync(join(root, "intercom"), { recursive: true });
+    await withAgentDir(root, () => {
+      assert.equal(loadConfig().projectPlacement, "pane");
+      write({ projectPlacement: "tab" });
+      assert.equal(loadConfig().projectPlacement, "tab");
+      write({ herdr: { projectPlacement: "space" } });
+      assert.equal(loadConfig().projectPlacement, "space");
+      write({ projectPlacement: "pane", herdr: { projectPlacement: "space" } });
+      assert.equal(loadConfig().projectPlacement, "pane");
+      write({ projectPlacement: "window" });
+      assert.throws(() => loadConfig(), /"projectPlacement" must be "pane", "tab" or "space"/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("loadConfig reads herdr.projectPlacement, defaulting to pane", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
