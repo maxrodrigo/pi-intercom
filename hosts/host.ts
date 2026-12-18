@@ -1,9 +1,7 @@
 import type { ProjectPlacement } from "../config.ts";
 import type { HostLocation, HostPane } from "../types.ts";
 
-// Adapters take these from here, so they import nothing else of pi-intercom's.
 export type { HostLocation, HostPane, ProjectPlacement };
-export { sameCwd } from "../cwd.ts";
 
 /** What a host found about the process it runs: its pane, and data only the broker sees. */
 export interface DetectedPane {
@@ -29,8 +27,11 @@ export interface HostLookup {
 }
 
 /**
- * A multiplexer pi-intercom can open project panes in and locate sessions in.
- * An adapter imports this file, `cli.ts` and Node, nothing else of pi-intercom's.
+ * A multiplexer pi-intercom can open project panes in and locate sessions in:
+ * a port, in hexagonal-architecture terms. An adapter depends on this port and
+ * on host-neutral modules (`cli.ts`, `types.ts`, `cwd.ts`); never on another
+ * adapter or on what uses the port (the broker, the UI, `index.ts`,
+ * `project-agent.ts`). Only `hosts/index.ts` wires adapters in.
  */
 export interface PaneHost {
   /** The `hostPane.kind` values this host registers; the first is its own. */
