@@ -158,5 +158,15 @@ test("handover picker shows a Rex peer's location in Rex's short IDs", () => {
   // Long labels are cut in the middle, and every ID stays on the row.
   const longLabels = { ...rexPeer, hostLocation: { ...rexPeer.hostLocation!, workspace: { id: "session:01a28059-1157-7071-b97e-fb8a05c8cbb3", label: "mstack-auto-mode-release-train" }, tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a25fd0bf", label: "software-release-coordination-service" } } } as SessionInfo;
   const long = new HandoverPicker({ requestRender() {} } as any, theme as any, keybindings as any, { currentSession: self, sessions: [self, longLabels], lister: noRemote }, () => {});
-  assert.match(long.render(88).join("\n"), /\[c8cbb3\] \/ .+ \[5fd0bf\] \/ 9609cf/);
+  // Both ends of each long label stay, with the middle cut.
+  assert.match(long.render(88).join("\n"), /mstack-auto…lease-train \[c8cbb3\] \/ software-re…ion-service \[5fd0bf\] \/ 9609cf/);
+
+  // A row that fits keeps its labels whole, as Herdr's did before.
+  const herdrPeer = session("herdr-peer-0", "herdr-worker", {
+    lastActivity: 4,
+    hostPane: { kind: "herdr-tui", id: "w1:p1" },
+    hostLocation: { status: "current", kind: "herdr-tui", workspace: { id: "w1", label: "Mobile sync release train" }, tab: { id: "w1:t1", label: "Review" }, paneId: "w1:p1", refreshedAt: 1 },
+  });
+  const herdr = new HandoverPicker({ requestRender() {} } as any, theme as any, keybindings as any, { currentSession: self, sessions: [self, herdrPeer], lister: noRemote }, () => {});
+  assert.match(herdr.render(88).join("\n"), /Mobile sync release train \[w1\] \/ Review \[w1:t1\] \/ w1:p1/);
 });

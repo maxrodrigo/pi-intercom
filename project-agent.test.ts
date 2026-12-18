@@ -243,6 +243,20 @@ test("waitForProjectSession returns the new project-pane session when no target 
   assert.equal(resolved.id, "pane-peer");
 });
 
+test("waitForProjectSession times out naming the project pane, whichever host opened it", async () => {
+  const before = [session("self", "self", "/repo-a")];
+  await assert.rejects(
+    waitForProjectSession({ async listSessions() { return before; } }, {
+      projectRoot: "/repo-b",
+      currentSessionId: "self",
+      beforeSessionIds: new Set(["self"]),
+      pollMs: 1,
+      timeoutMs: 20,
+    }),
+    /Timed out waiting for a Pi intercom session to register in \/repo-b\. The project pane may still be starting/,
+  );
+});
+
 test("waitForProjectSession honors the target guard after opening a project pane", async () => {
   const before = [session("self", "self", "/repo-a")];
   const afterUnnamed = [...before, session("pane-peer", "subagent-chat-pane", "/repo-b")];

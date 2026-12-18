@@ -177,6 +177,9 @@ test("the Rex runner names Rex in its errors", async () => {
     const exited = await createRexClient().run(["ls"]);
     assert.equal(exited.ok === false && exited.error.message, "Rex exited with code 7.");
     chmodSync(bin, 0o644);
+    // Node's spawn throws at once on an argument with a NUL byte, before any process starts.
+    const unstartable = await createRexClient().run(["ls", "\0"]);
+    assert.match(unstartable.ok === false ? unstartable.error.message : "", /^Failed to start Rex: /);
     const unrunnable = await createRexClient().run(["ls"]);
     assert.match(unrunnable.ok === false ? unrunnable.error.message : "", /^Failed to run Rex: /);
   } finally {
