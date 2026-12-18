@@ -23,7 +23,7 @@ import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapab
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { locateSessions } from "../hosts/index.ts";
-import { publishedHostFields, withLocations } from "./host-fields.ts";
+import { publishedHostFields, registeredSessionFile, withLocations } from "./host-fields.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -559,6 +559,7 @@ class IntercomBroker {
           previous.socket.end();
         }
         setKey(key);
+        const sessionFile = registeredSessionFile(session);
         const info: SessionInfo = {
           id,
           endpointEpoch: randomUUID(),
@@ -583,7 +584,7 @@ class IntercomBroker {
           lastPresenceBroadcastAt: Date.now(),
           ownerOrder: previous?.ownerOrder ?? this.nextOwnerOrder++,
           extensions,
-          ...(session.herdrSessionPath ? { sessionFile: session.herdrSessionPath } : {}),
+          ...(sessionFile ? { sessionFile } : {}),
           acknowledgesReceipts: session.acknowledgesReceipts === true,
           ...(session.livenessIntervalMs !== undefined ? { livenessIntervalMs: session.livenessIntervalMs } : {}),
           lastInboundAt: Date.now(),

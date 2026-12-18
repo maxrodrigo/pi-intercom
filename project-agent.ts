@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "fs";
 import { resolve } from "path";
 import type { ProjectPlacement } from "./config.ts";
 import { sameCwd } from "./cwd.ts";
-import { currentHost, hostFor, openOutsideAnyHost } from "./hosts/index.ts";
+import { openPane } from "./hosts/index.ts";
 import type { SessionInfo } from "./types.ts";
 
 const DEFAULT_PROJECT_AGENT_TIMEOUT_MS = 20_000;
@@ -87,9 +87,7 @@ export async function openProjectPane(input: { cwd: string; focus?: boolean; pla
     focus: input.focus !== false,
     signal: input.signal,
   };
-  const detected = currentHost(process.env, {});
-  const host = detected && hostFor(detected.pane.kind);
-  const paneId = detected && host ? await host.open(detected.pane, launch) : await openOutsideAnyHost(launch);
+  const paneId = await openPane(process.env, launch);
   return { paneId, projectRoot: launch.projectRoot, command: launch.command };
 }
 

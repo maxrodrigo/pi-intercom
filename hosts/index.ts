@@ -1,6 +1,6 @@
 import type { HostLocation } from "../types.ts";
-import type { DetectedPane, HostLookup, PaneHost } from "./host.ts";
-import { herdrHost } from "./herdr/index.ts";
+import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.ts";
+import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
 import { rexHost } from "./rex.ts";
 
 /**
@@ -10,14 +10,21 @@ import { rexHost } from "./rex.ts";
  */
 const HOSTS: readonly PaneHost[] = [herdrHost, rexHost];
 
-export { openOutsideAnyHost } from "./herdr/index.ts";
-
 export function currentHost(env: NodeJS.ProcessEnv, pi: { sessionFile?: string }): DetectedPane | undefined {
   for (const host of HOSTS) {
     const detected = host.detect(env, pi);
     if (detected) return detected;
   }
   return undefined;
+}
+
+/** Open a project pane from the host this process runs in; outside any host, as the Herdr TUI would, as upstream always did. Returns the new pane's ID. */
+export function openPane(env: NodeJS.ProcessEnv, launch: ProjectLaunch): Promise<string> {
+  for (const host of HOSTS) {
+    const detected = host.detect(env, {});
+    if (detected) return host.open(detected.pane, launch);
+  }
+  return openOutsideAnyHost(launch);
 }
 
 /** The host that registers `kind`, or undefined for a kind from a newer or unknown peer. */

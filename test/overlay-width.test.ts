@@ -117,3 +117,9 @@ test("session list overlay shows a Rex session's location, and why it has none, 
   assert.match(text, /inbox \[158c70\] \/ Window a231b0bc \[31b0bc\] \/ 9609cf/);
   assert.match(text, /Rex unavailable \(pane_missing, pane 000000\)/);
 });
+
+test("session list overlay says a session is not under Herdr when an older-rule roster marks it so", () => {
+  const plain: SessionInfo = { ...session, id: "session-plain", herdrLocation: { status: "not_hosted" } };
+  const text = new SessionListOverlay(theme as any, keybindings as any, plain, [plain], () => {}).render(88).join("\n");
+  assert.match(text, /not under Herdr/);
+});

@@ -41,6 +41,16 @@ function paneOf(session: Pick<SessionInfo, "hostPane" | "herdrPaneId" | "herdrTe
   return undefined;
 }
 
+/** The session file a client registered, which only the broker reads, under the older field's name. */
+export function registeredSessionFile(registration: SessionRegistration): string | undefined {
+  return registration.herdrSessionPath;
+}
+
+/** "not under Herdr", for a session an older-rule roster marks not_hosted and no host locates. */
+export function notHostedNote(session: SessionInfo): string | undefined {
+  return !session.hostLocation && session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
+}
+
 /** The pane fields the broker publishes for a registration: both field sets, never the session file. */
 export function publishedHostFields(registration: SessionRegistration): Pick<SessionInfo, "hostPane" | "herdrPaneId" | "herdrTerminalId"> {
   const pane = paneOf(registration);
