@@ -1499,6 +1499,47 @@ test("broker resolves Rex blocks live, and list filters by Rex session and windo
   }
 });
 
+test("a session in a Herdr TUI pane registers its pane and session file, and list finds it after a move", { concurrency: false }, async () => {
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-tui-"));
+  const fixtureBin = path.join(fixtureDir, "herdr-fixture");
+  // The pane moved: its id is no longer the launch alias, and only the session file joins it.
+  writeFileSync(fixtureBin, `#!/usr/bin/env node
+console.log(JSON.stringify({ result: { snapshot: {
+  panes: [{ pane_id: "pane-moved", tab_id: "tab-1", workspace_id: "ws-1", agent_session: { kind: "path", source: "herdr:pi", value: "/sessions/tui.jsonl" } }],
+  tabs: [{ tab_id: "tab-1", workspace_id: "ws-1", label: "Review" }],
+  workspaces: [{ workspace_id: "ws-1", label: "Research" }]
+} } }));
+`);
+  chmodSync(fixtureBin, 0o755);
+  const setup = await withEnv("HERDR_BIN", fixtureBin, () => setupClients());
+  const harness = createExtensionHarness("herdr-tui-registrant", { sessionId: "herdr-tui-registrant-session" });
+  (harness.ctx.sessionManager as Record<string, unknown>).getSessionFile = () => "/sessions/tui.jsonl";
+  const sent: Array<Record<string, unknown>> = [];
+  const connect = IntercomClient.prototype.connect;
+  IntercomClient.prototype.connect = function (this: InstanceType<typeof IntercomClient>, registration: unknown, ...rest: unknown[]) {
+    sent.push(registration as Record<string, unknown>);
+    return (connect as (...args: unknown[]) => Promise<void>).call(this, registration, ...rest);
+  } as typeof connect;
+  try {
+    await withEnv("HERDR_PANE_ID", "pane-at-launch", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const listed = await waitForSessionByName(setup.planner, "herdr-tui-registrant");
+      assert.deepEqual(listed.herdrLocation?.status === "current" && listed.herdrLocation.paneId, "pane-moved");
+      assert.deepEqual(listed.hostLocation?.status === "current" && [listed.hostLocation.kind, listed.hostLocation.paneId], ["herdr-tui", "pane-moved"]);
+    });
+    const registration = sent.find((item) => item.name === "herdr-tui-registrant");
+    assert.deepEqual(registration?.hostPane, { kind: "herdr-tui", id: "pane-at-launch" });
+    assert.equal(registration?.herdrPaneId, "pane-at-launch");
+  } finally {
+    IntercomClient.prototype.connect = connect;
+    await harness.emitLifecycle("session_shutdown");
+    await setup.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
 test("a session in a Herdr app terminal registers hostPane and the older herdrTerminalId, which an older broker reads", { concurrency: false }, async () => {
   const setup = await setupClients();
   const harness = createExtensionHarness("herdr-registrant", { sessionId: "herdr-registrant-session" });
@@ -1590,6 +1631,11 @@ test("in a Rex block, send with openProjectPaneIfMissing opens the configured ta
 
       // The supervisor registered the Rex block it runs in.
       assert.deepEqual((await waitForSessionByName(setup.planner, "rex-supervisor")).hostPane, { kind: "rex", id: "block:caller" });
+
+      // Without openProjectPaneIfMissing, the agent is told it can open one, under Rex too.
+      const refused = await intercomTool.execute("rex-no-pane", { action: "send", cwd: project, message: "Start on the issue." }, new AbortController().signal, undefined, harness.ctx);
+      assert.match(refused.content.map((part) => part.text).join("\n"), /in its own Herdr or Rex pane, pass openProjectPaneIfMissing: true/);
+      assert.equal(rex.calls().some((args) => args[0] !== "session"), false);
 
       const sent = intercomTool.execute("rex-open", { action: "send", cwd: project, openProjectPaneIfMissing: true, focus: false, message: "Start on the issue." }, new AbortController().signal, undefined, harness.ctx);
       // Pi "starts" in the new tab once the fixture has been told to press enter there.

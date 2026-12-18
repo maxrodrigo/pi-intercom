@@ -34,11 +34,21 @@ export function shortSessionId(sessionId: string): string {
   return sessionId.slice(0, 8);
 }
 
+/**
+ * Rex IDs run to 40 characters and the views are 88 wide, so they show Rex's
+ * own short form, the last 6 characters, as `rex ls` does. `list` keeps full
+ * IDs for its filters.
+ */
+function viewId(kind: string, id: string): string {
+  return kind === "rex" ? id.slice(-6) : id;
+}
+
 export function paneLocationText(session: SessionInfo): string | undefined {
   const location = sessionLocation(session);
   if (!location) return session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
-  if (location.status === "unavailable") return `${HOST_NAMES[location.kind] ?? location.kind} unavailable (${location.reason}, pane ${location.paneId})`;
-  return `${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / ${location.paneId}`;
+  const id = (value: string) => viewId(location.kind, value);
+  if (location.status === "unavailable") return `${HOST_NAMES[location.kind] ?? location.kind} unavailable (${location.reason}, pane ${id(location.paneId)})`;
+  return `${location.workspace.label} [${id(location.workspace.id)}] / ${location.tab.label} [${id(location.tab.id)}] / ${id(location.paneId)}`;
 }
 
 function sessionTitle(session: SessionInfo, options?: { self?: boolean; sameCwd?: boolean }): string {

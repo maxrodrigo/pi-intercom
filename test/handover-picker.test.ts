@@ -132,3 +132,26 @@ test("handover picker renders lines at the declared overlay width", () => {
     press("tui.input.tab", "a long next task that does not fit in a narrow overlay");
   }
 });
+
+test("handover picker shows a Rex peer's location in Rex's short IDs", () => {
+  const rexPeer = session("rex-peer-0", "rex-worker", {
+    lastActivity: 3,
+    hostPane: { kind: "rex", id: "block:01a285b2-77b1-715e-b9b6-c628219609cf" },
+    hostLocation: {
+      status: "current",
+      kind: "rex",
+      workspace: { id: "session:01a28059-1157-7071-b97e-fb8a05158c70", label: "inbox" },
+      tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a231b0bc", label: "Window a231b0bc" },
+      paneId: "block:01a285b2-77b1-715e-b9b6-c628219609cf",
+      refreshedAt: 1,
+    },
+  });
+  const picker = new HandoverPicker(
+    { requestRender() {} } as any,
+    theme as any,
+    keybindings as any,
+    { currentSession: self, sessions: [self, rexPeer], lister: noRemote },
+    () => {},
+  );
+  assert.match(picker.render(88).join("\n"), /inbox \[158c70\] \/ Window a231b0bc \[31b0bc\] \/ 9609cf/);
+});

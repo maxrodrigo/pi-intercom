@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { currentHostPane, herdrAliases, hostPaneOf, resolveHostLocations, sessionLocation, withLocations } from "./pane-host.ts";
+import { currentHostPane, herdrAliases, hostPaneOf, openProjectPane, resolveHostLocations, sessionLocation, withLocations } from "./pane-host.ts";
+import { isSessionInfo, isSessionRegistration } from "./broker/protocol.ts";
 import type { HostLocation, SessionInfo } from "./types.ts";
 
 function session(id: string, extra: Partial<SessionInfo> = {}): SessionInfo {
@@ -75,4 +76,76 @@ test("resolveHostLocations reports a host whose lookup throws, and keeps the ros
     else process.env.REX_BIN = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * Stand-ins for herdr, hc and herdr-app that log each call as "<bin> <args>"
+ * and answer in the shapes the Herdr adapter reads.
+ */
+function herdrFixtures() {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-herdr-cli-"));
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const script = (name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\necho "${name} $*" >> ${JSON.stringify(log)}\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  };
+  script("herdr", `case "$1 $2" in "--version "*) echo "herdr 0.7.5";; "pane split") echo '{"pane":{"id":"p9"}}';; *) echo '{}';; esac`);
+  script("hc", `case "$1" in get) echo '{"labels":{"herdr.space":"sp1","herdr.tab":"tb1"}}';; run) echo '{"address":"t9"}';; esac`);
+  script("herdr-app", `echo '{}'`);
+  return { dir, calls: () => readFileSync(log, "utf-8").trim().split("\n").filter(Boolean) };
+}
+
+async function withEnvs<T>(values: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, and the Herdr app in its terminal", async () => {
+  const fake = herdrFixtures();
+  const project = mkdtempSync(join(tmpdir(), "pi-intercom-project-"));
+  const base = { HERDR_BIN: join(fake.dir, "herdr"), PATH: `${fake.dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
+  try {
+    for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) {
+      const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" }));
+      assert.equal(launched.paneId, "p9");
+    }
+    assert.deepEqual(fake.calls().filter((call) => call.startsWith("herdr pane")).map((call) => call.split(" ").slice(0, 3).join(" ")),
+      ["herdr pane split", "herdr pane run", "herdr pane split", "herdr pane run"]);
+
+    const app = await withEnvs({ ...base, HC_TERMINAL_ID: "t3" }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" }));
+    assert.equal(app.paneId, "t9");
+    const run = fake.calls().find((call) => call.startsWith("hc run"));
+    // "tab" leaves out the herdr.tab label, so the window opens a new tab of the caller's space.
+    assert.match(run ?? "", /--label herdr\.space=sp1 --/);
+    assert.doesNotMatch(run ?? "", /herdr\.tab=/);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("the protocol accepts any host kind and reason, and refuses a malformed hostPane or hostLocation", () => {
+  const base = session("s");
+  const registration = { cwd: "/repo", model: "m", pid: 1, startedAt: 1, lastActivity: 1 };
+  // A newer peer's host or reason must not get a registration or roster refused.
+  assert.equal(isSessionRegistration({ ...registration, hostPane: { kind: "tmux", id: "%1" } }), true);
+  assert.equal(isSessionInfo({ ...base, hostLocation: { status: "unavailable", kind: "tmux", paneId: "%1", reason: "server_gone" } }), true);
+  assert.equal(isSessionInfo({ ...base, hostLocation: rexCurrent }), true);
+
+  assert.equal(isSessionRegistration({ ...registration, hostPane: { kind: "rex" } }), false);
+  assert.equal(isSessionInfo({ ...base, hostPane: { id: "block:a" } }), false);
+  assert.equal(isSessionInfo({ ...base, hostLocation: { ...rexCurrent, tab: undefined } }), false);
+  assert.equal(isSessionInfo({ ...base, hostLocation: { status: "unavailable", kind: "rex", paneId: "block:a" } }), false);
 });

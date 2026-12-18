@@ -92,20 +92,28 @@ test("compose overlay moves the cursor with arrow keys and scrolls long messages
   assert.deepEqual(sent, [`${"a".repeat(100)}XEND`]);
 });
 
-test("session list overlay shows a Rex session's location, and why it has none", () => {
+test("session list overlay shows a Rex session's location, and why it has none, in Rex's short IDs", () => {
+  // Real-length IDs, as Rex 0.1.0-preview.25 prints them.
   const rex: SessionInfo = {
     ...session,
     id: "session-rex-1",
-    hostPane: { kind: "rex", id: "block:a" },
-    hostLocation: { status: "current", kind: "rex", workspace: { id: "session:a", label: "inbox" }, tab: { id: "window:a", label: "Editor" }, paneId: "block:a", refreshedAt: 1 },
+    hostPane: { kind: "rex", id: "block:01a285b2-77b1-715e-b9b6-c628219609cf" },
+    hostLocation: {
+      status: "current",
+      kind: "rex",
+      workspace: { id: "session:01a28059-1157-7071-b97e-fb8a05158c70", label: "inbox" },
+      tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a231b0bc", label: "Window a231b0bc" },
+      paneId: "block:01a285b2-77b1-715e-b9b6-c628219609cf",
+      refreshedAt: 1,
+    },
   };
   const gone: SessionInfo = {
     ...session,
     id: "session-rex-2",
-    hostPane: { kind: "rex", id: "block:b" },
-    hostLocation: { status: "unavailable", kind: "rex", paneId: "block:b", reason: "pane_missing" },
+    hostPane: { kind: "rex", id: "block:01a285b4-0000-7000-8000-000000000000" },
+    hostLocation: { status: "unavailable", kind: "rex", paneId: "block:01a285b4-0000-7000-8000-000000000000", reason: "pane_missing" },
   };
-  const text = new SessionListOverlay(theme as any, keybindings as any, rex, [rex, gone], () => {}).render(200).join("\n");
-  assert.match(text, /inbox \[session:a\] \/ Editor \[window:a\] \/ block:a/);
-  assert.match(text, /Rex unavailable \(pane_missing, pane block:b\)/);
+  const text = new SessionListOverlay(theme as any, keybindings as any, rex, [rex, gone], () => {}).render(88).join("\n");
+  assert.match(text, /inbox \[158c70\] \/ Window a231b0bc \[31b0bc\] \/ 9609cf/);
+  assert.match(text, /Rex unavailable \(pane_missing, pane 000000\)/);
 });

@@ -151,3 +151,29 @@ test("resolveRexLocations reports a block that is in no window as missing", asyn
   const located = (await resolveRexLocations([session("hosted", CALLER)], { client: rex })).get("hosted");
   assert.equal(located?.status === "unavailable" && located.reason, "pane_missing");
 });
+
+test("resolveRexLocations reports an answer missing the fields it reads as invalid", async () => {
+  const reason = async (data: unknown) => {
+    const located = (await resolveRexLocations([session("hosted", CALLER)], { client: recordingClient(() => ({ ok: true, data })) })).get("hosted");
+    return located?.status === "unavailable" ? located.reason : located?.status;
+  };
+  assert.equal(await reason({ windows: [] }), "invalid_response");
+  assert.equal(await reason({ ...inspected, windows: [{ layers: [{ blocks: [{ block_id: CALLER }] }] }] }), "invalid_response");
+});
+
+test("the Rex runner names Rex in its errors", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-slow-"));
+  const bin = join(dir, "rex");
+  writeFileSync(bin, "#!/bin/sh\nsleep 5\n");
+  chmodSync(bin, 0o755);
+  const previous = process.env.REX_BIN;
+  process.env.REX_BIN = bin;
+  try {
+    const result = await createRexClient().run(["ls"], { timeoutMs: 100 });
+    assert.equal(result.ok === false && result.error.message, "Rex command 'ls' timed out after 100ms.");
+  } finally {
+    if (previous === undefined) delete process.env.REX_BIN;
+    else process.env.REX_BIN = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
