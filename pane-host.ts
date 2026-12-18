@@ -7,7 +7,7 @@ import type { HerdrLocation, HostKind, HostLocation, HostPane, SessionInfo } fro
 export interface OpenProjectPaneInput {
   cwd: string;
   focus?: boolean;
-  /** Herdr app only. */
+  /** The Herdr TUI always splits. */
   placement?: ProjectPlacement;
   signal?: AbortSignal;
 }

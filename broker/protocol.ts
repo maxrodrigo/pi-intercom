@@ -46,13 +46,8 @@ function isHostPane(value: unknown): boolean {
 function isHostLocation(value: unknown): boolean {
   if (!isRecord(value) || !isHostKind(value.kind) || typeof value.paneId !== "string") return false;
   if (value.status === "unavailable") {
-    return (value.reason === "herdr_unavailable"
-        || value.reason === "rex_unavailable"
-        || value.reason === "unsupported"
-        || value.reason === "command_failed"
-        || value.reason === "pane_missing"
-        || value.reason === "invalid_response")
-      && (value.detail === undefined || typeof value.detail === "string");
+    // Any reason, for the same reason as any kind.
+    return typeof value.reason === "string" && (value.detail === undefined || typeof value.detail === "string");
   }
   if (value.status !== "current" || !isRecord(value.workspace) || !isRecord(value.tab)) return false;
   return typeof value.workspace.id === "string"

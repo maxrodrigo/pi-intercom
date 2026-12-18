@@ -81,8 +81,10 @@ function normalizeCode(raw: unknown): HerdrErrorCode {
   return "VALIDATION_ERROR";
 }
 
-export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; missingMessage?: string } = {}): HerdrClient {
+/** Runs a multiplexer's CLI and parses its JSON. `name` labels its errors; Rex uses this runner too. */
+export function createHerdrClient(options: { bin?: string; name?: string; spawn?: SpawnHerdr; missingMessage?: string } = {}): HerdrClient {
   const bin = options.bin ?? process.env.HERDR_BIN ?? "herdr";
+  const name = options.name ?? "Herdr";
   const missingMessage = options.missingMessage ?? TUI_MISSING;
   const spawnImpl = options.spawn ?? spawn;
   return {
@@ -95,7 +97,7 @@ export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; m
           const code = (cause as NodeJS.ErrnoException | undefined)?.code;
           resolveResult(error("HERDR_UNAVAILABLE", code === "ENOENT"
             ? missingMessage
-            : `Failed to start Herdr: ${cause instanceof Error ? cause.message : String(cause)}`));
+            : `Failed to start ${name}: ${cause instanceof Error ? cause.message : String(cause)}`));
           return;
         }
 
@@ -111,11 +113,11 @@ export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; m
         };
         const abort = () => {
           child.kill();
-          finish(error("TIMEOUT", `Herdr command '${args.join(" ")}' was aborted.`));
+          finish(error("TIMEOUT", `${name} command '${args.join(" ")}' was aborted.`));
         };
         const timer = setTimeout(() => {
           child.kill();
-          finish(error("TIMEOUT", `Herdr command '${args.join(" ")}' timed out after ${runOptions.timeoutMs ?? 15_000}ms.`));
+          finish(error("TIMEOUT", `${name} command '${args.join(" ")}' timed out after ${runOptions.timeoutMs ?? 15_000}ms.`));
         }, runOptions.timeoutMs ?? 15_000);
         timer.unref?.();
 
@@ -127,7 +129,7 @@ export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; m
           const code = (cause as NodeJS.ErrnoException).code;
           finish(error("HERDR_UNAVAILABLE", code === "ENOENT"
             ? missingMessage
-            : `Failed to run Herdr: ${cause.message}`));
+            : `Failed to run ${name}: ${cause.message}`));
         });
         child.on("close", (exitCode) => {
           const parsed = parseLastJson(stdout) ?? (exitCode === 0 ? undefined : parseLastJson(stderr));
@@ -149,7 +151,7 @@ export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; m
             }
             return;
           }
-          const message = stderr.split(/\r?\n/).find((line) => line.trim())?.trim() ?? `Herdr exited with code ${exitCode}.`;
+          const message = stderr.split(/\r?\n/).find((line) => line.trim())?.trim() ?? `${name} exited with code ${exitCode}.`;
           finish(error("VALIDATION_ERROR", message, { exitCode }));
         });
       });

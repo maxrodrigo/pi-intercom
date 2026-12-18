@@ -9,7 +9,7 @@ const REX_MISSING = "Rex's 'rex' command is not on PATH. Install Rex or set REX_
 const NO_AUTOSTART = "--autostart=false";
 
 export function createRexClient(): HerdrClient {
-  return createHerdrClient({ bin: process.env.REX_BIN?.trim() || "rex", missingMessage: REX_MISSING });
+  return createHerdrClient({ bin: process.env.REX_BIN?.trim() || "rex", name: "Rex", missingMessage: REX_MISSING });
 }
 
 function formatRexError(input: { code: string; message: string }): string {
@@ -38,16 +38,18 @@ export async function openRexPane(input: {
   signal?: AbortSignal;
 }): Promise<ProjectPaneLaunch> {
   const client = input.client ?? createRexClient();
-  const name = basename(input.projectRoot) || input.projectRoot;
+  // Rex reads a label that starts with "-" as an option.
+  const label = basename(input.projectRoot).replace(/^-+/, "");
+  const labelArg = label ? [label] : [];
   const focus = `--focus=${input.focus !== false}`;
   const run = (args: string[], timeoutMs = 15_000) => client.run<unknown>([NO_AUTOSTART, ...args], { timeoutMs, signal: input.signal });
 
   // -b and -s take the caller's block: without them Rex uses whichever block or session has focus.
   const created = input.placement === "space"
-    ? await run(["new", name, "-c", input.projectRoot, "--json"])
+    ? await run(["new", ...labelArg, "-c", input.projectRoot, "--json"])
     : input.placement === "tab"
-      ? await run(["window", "new", name, "-s", input.blockId, "-c", input.projectRoot, focus, "--json"])
-      : await run(["split", "-b", input.blockId, "--split", "right", "-c", input.projectRoot, focus, "--json"]);
+      ? await run(["window", "new", ...labelArg, "-s", input.blockId, "-c", input.projectRoot, focus, "--json"])
+      : await run(["split", "-s", input.blockId, "-b", input.blockId, "--split", "right", "-c", input.projectRoot, focus, "--json"]);
   if (created.ok === false) throw new Error(formatRexError(created.error));
   const blockId = input.placement === "space"
     ? firstBlock((created.data as { initial_windows?: unknown[] }).initial_windows?.[0])

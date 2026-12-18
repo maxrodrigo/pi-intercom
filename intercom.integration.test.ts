@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { EventEmitter, once } from "node:events";
@@ -1404,27 +1404,50 @@ console.log(JSON.stringify({ result: { snapshot: {
   }
 });
 
-test("broker resolves Rex blocks live, and list filters by Rex session and window", { concurrency: false }, async () => {
-  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-rex-"));
-  const fixtureBin = path.join(fixtureDir, "rex-fixture");
-  // Answers `rex --autostart=false session inspect BLOCK --json` in the shape Rex 0.1.0-preview.25 prints.
-  writeFileSync(fixtureBin, `#!/usr/bin/env node
-const block = process.argv[5];
-const where = { "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] }[block];
-if (!where) { console.error("Error: session target " + JSON.stringify(block) + " not found"); process.exit(3); }
-console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1], active_window_id: where[2],
-  windows: [{ window_id: where[2], label: where[3], focused_block_id: block, layers: [{ kind: "tiled", blocks: [{ block_id: block, label: "shell" }] }] }] }));
+/**
+ * A stand-in for the rex CLI, in the shapes Rex 0.1.0-preview.25 prints. It
+ * appends each call's arguments to calls.jsonl. `session inspect` answers from
+ * where.json ({ block: [session, sessionLabel, window, windowLabel] }), which a
+ * test rewrites to move a block. split, window new and new create "block:new".
+ */
+function rexFixture(where: Record<string, [string, string, string, string]>) {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-rex-"));
+  const bin = path.join(dir, "rex-fixture");
+  const wherePath = path.join(dir, "where.json");
+  const callsPath = path.join(dir, "calls.jsonl");
+  writeFileSync(wherePath, JSON.stringify(where));
+  writeFileSync(callsPath, "");
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(3);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");
+const shape = (block, w) => ({ revision: 1, session_id: w[0], label: w[1], active_window_id: w[2],
+  windows: [{ window_id: w[2], label: w[3], focused_block_id: block, layers: [{ kind: "tiled", blocks: [{ block_id: block, label: "shell" }] }] }] });
+if (args[0] === "session" && args[1] === "inspect") {
+  const block = args[2];
+  const w = JSON.parse(fs.readFileSync(${JSON.stringify(wherePath)}, "utf-8"))[block];
+  if (!w) { console.error("Error: session target " + JSON.stringify(block) + " not found"); process.exit(3); }
+  console.log(JSON.stringify(shape(block, w)));
+} else if (args[0] === "split") {
+  console.log(JSON.stringify({ anchor_id: args[4], block_ids: ["block:new"], split_ids: ["split:new"], revision: 2 }));
+} else if (args[0] === "window" && args[1] === "new") {
+  console.log(JSON.stringify({ window_id: "window:new", block_ids: ["block:new"], revision: 2 }));
+} else if (args[0] === "new") {
+  console.log(JSON.stringify({ session_id: "session:new", initial_windows: [{ window_id: "window:new", block_ids: ["block:new"], revision: 1 }] }));
+}
 `);
-  chmodSync(fixtureBin, 0o755);
-  const previousRexBin = process.env.REX_BIN;
-  process.env.REX_BIN = fixtureBin;
-  let setup: Awaited<ReturnType<typeof setupClients>>;
-  try {
-    setup = await setupClients();
-  } finally {
-    if (previousRexBin === undefined) delete process.env.REX_BIN;
-    else process.env.REX_BIN = previousRexBin;
-  }
+  chmodSync(bin, 0o755);
+  return {
+    dir,
+    bin,
+    move: (next: Record<string, [string, string, string, string]>) => writeFileSync(wherePath, JSON.stringify(next)),
+    calls: (): string[][] => readFileSync(callsPath, "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]),
+  };
+}
+
+test("broker resolves Rex blocks live, and list filters by Rex session and window", { concurrency: false }, async () => {
+  const rex = rexFixture({ "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
+  const setup = await withEnv("REX_BIN", rex.bin, () => setupClients());
   const workers = [new IntercomClient(), new IntercomClient(), new IntercomClient()];
   const harness = createExtensionHarness("rex-caller", { sessionId: "rex-caller-session" });
 
@@ -1444,6 +1467,13 @@ console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1],
     assert.equal("herdrLocation" in a, false);
     const gone = await waitForSessionByName(setup.planner, "rex-gone");
     assert.equal(gone.hostLocation?.status === "unavailable" && gone.hostLocation.reason, "pane_missing");
+
+    // The block moves to another window and session: the next list shows where it is now.
+    rex.move({ "block:a": ["session:c", "Gamma", "window:c", "Moved"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
+    const moved = await waitForSessionByName(setup.planner, "rex-a");
+    assert.deepEqual(moved.hostLocation?.status === "current" && [moved.hostLocation.workspace, moved.hostLocation.tab, moved.hostLocation.paneId],
+      [{ id: "session:c", label: "Gamma" }, { id: "window:c", label: "Moved" }, "block:a"]);
+    rex.move({ "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
 
     const { default: piIntercomExtension } = await import("./index.ts");
     piIntercomExtension(harness.pi as never);
@@ -1465,7 +1495,49 @@ console.log(JSON.stringify({ revision: 1, session_id: where[0], label: where[1],
     await harness.emitLifecycle("session_shutdown");
     for (const worker of workers) await worker.disconnect().catch(() => undefined);
     await setup.cleanup();
-    rmSync(fixtureDir, { recursive: true, force: true });
+    rmSync(rex.dir, { recursive: true, force: true });
+  }
+});
+
+test("in a Rex block, send with openProjectPaneIfMissing opens the configured tab, starts Pi and delivers", { concurrency: false }, async () => {
+  const rex = rexFixture({});
+  const project = realpathSync(mkdtempSync(path.join(tmpdir(), "-rex-project-")));
+  const setup = await withEnv("REX_BIN", rex.bin, () => setupClients());
+  const harness = createExtensionHarness("rex-supervisor", { sessionId: "rex-supervisor-session" });
+  const worker = new IntercomClient();
+  const received: Message[] = [];
+  worker.on("message", (_from: SessionInfo, message: Message) => received.push(message));
+
+  try {
+    await withEnv("REX_BIN", rex.bin, () => withEnv("REX_BLOCK", "block:caller", () => withIntercomConfig({ projectPlacement: "tab" }, async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "rex-supervisor");
+      const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+
+      const sent = intercomTool.execute("rex-open", { action: "send", cwd: project, openProjectPaneIfMissing: true, message: "Start on the issue." }, new AbortController().signal, undefined, harness.ctx);
+      // Pi "starts" in the new tab once the fixture has been told to press enter there.
+      await waitForCondition(() => rex.calls().some((args) => args[0] === "send-key"), "Pi to be typed into the new tab");
+      await worker.connect({ name: "rex-worker", cwd: project, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
+      const result = await sent;
+
+      assert.match(result.content.map((part) => part.text).join("\n"), /^Opened project pane block:new for .* and sent message to rex-worker/);
+      await waitForCondition(() => received.some((message) => message.content.text === "Start on the issue."), "the worker to receive the message");
+      const opened = rex.calls().filter((args) => args[0] !== "session");
+      assert.deepEqual(opened, [
+        // Rex reads a label starting with "-" as an option, so the folder's leading dashes are dropped.
+        ["window", "new", path.basename(project).replace(/^-+/, ""), "-s", "block:caller", "-c", project, "--focus=true", "--json"],
+        ["send", "-s", "block:new", "-b", "block:new", "--", "pi"],
+        ["send-key", "-s", "block:new", "-b", "block:new", "enter"],
+      ]);
+    })));
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(rex.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
   }
 });
 

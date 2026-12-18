@@ -50,7 +50,7 @@ test("openRexPane splits the caller's block, not the focused one, and types pi i
 
   assert.deepEqual(launched, { paneId: NEW_BLOCK, projectRoot: "/repo", command: "pi" });
   assert.deepEqual(rex.calls, [
-    ["--autostart=false", "split", "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
+    ["--autostart=false", "split", "-s", CALLER, "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
     ["--autostart=false", "send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "pi"],
     ["--autostart=false", "send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
   ]);
