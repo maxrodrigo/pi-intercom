@@ -126,6 +126,8 @@ test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, a
 
     const app = await withEnvs({ ...base, HC_TERMINAL_ID: "t3" }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" }));
     assert.equal(app.paneId, "t9");
+    // The caller's terminal decides the space the new tab opens in.
+    assert.ok(fake.calls().includes("hc get t3 --json"));
     const run = fake.calls().find((call) => call.startsWith("hc run"));
     // "tab" leaves out the herdr.tab label, so the window opens a new tab of the caller's space.
     assert.match(run ?? "", /--label herdr\.space=sp1 --/);

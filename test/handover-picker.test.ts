@@ -154,4 +154,9 @@ test("handover picker shows a Rex peer's location in Rex's short IDs", () => {
     () => {},
   );
   assert.match(picker.render(88).join("\n"), /inbox \[158c70\] \/ Window a231b0bc \[31b0bc\] \/ 9609cf/);
+
+  // Long labels are cut in the middle, and every ID stays on the row.
+  const longLabels = { ...rexPeer, hostLocation: { ...rexPeer.hostLocation!, workspace: { id: "session:01a28059-1157-7071-b97e-fb8a05c8cbb3", label: "mstack-auto-mode-release-train" }, tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a25fd0bf", label: "software-release-coordination-service" } } } as SessionInfo;
+  const long = new HandoverPicker({ requestRender() {} } as any, theme as any, keybindings as any, { currentSession: self, sessions: [self, longLabels], lister: noRemote }, () => {});
+  assert.match(long.render(88).join("\n"), /\[c8cbb3\] \/ .+ \[5fd0bf\] \/ 9609cf/);
 });

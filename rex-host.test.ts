@@ -171,6 +171,14 @@ test("the Rex runner names Rex in its errors", async () => {
   try {
     const result = await createRexClient().run(["ls"], { timeoutMs: 100 });
     assert.equal(result.ok === false && result.error.message, "Rex command 'ls' timed out after 100ms.");
+    const aborted = await createRexClient().run(["ls"], { signal: AbortSignal.abort() });
+    assert.equal(aborted.ok === false && aborted.error.message, "Rex command 'ls' was aborted.");
+    writeFileSync(bin, "#!/bin/sh\nexit 7\n");
+    const exited = await createRexClient().run(["ls"]);
+    assert.equal(exited.ok === false && exited.error.message, "Rex exited with code 7.");
+    chmodSync(bin, 0o644);
+    const unrunnable = await createRexClient().run(["ls"]);
+    assert.match(unrunnable.ok === false ? unrunnable.error.message : "", /^Failed to run Rex: /);
   } finally {
     if (previous === undefined) delete process.env.REX_BIN;
     else process.env.REX_BIN = previous;
