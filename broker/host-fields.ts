@@ -7,6 +7,16 @@ import type { HerdrLocation, HostLocation, HostPane, SessionInfo, SessionRegistr
  * versions share one broker. This is the one place that translates between them.
  */
 
+// The reasons an older peer's validator accepts in herdrLocation; any other fails its whole roster.
+const OLDER_REASONS = new Set(["herdr_unavailable", "unsupported", "command_failed", "pane_missing", "invalid_response"]);
+
+/** A Herdr hostLocation in the older field's shape and reasons. */
+function toHerdrLocation(location: HostLocation): HerdrLocation {
+  const { kind: _kind, ...rest } = location;
+  if (rest.status === "unavailable" && !OLDER_REASONS.has(rest.reason)) return { ...rest, reason: "command_failed" } as HerdrLocation;
+  return rest as HerdrLocation;
+}
+
 function isHerdr(kind: string): boolean {
   return kind === "herdr-tui" || kind === "herdr-app";
 }
@@ -69,8 +79,7 @@ export function withLocations(sessions: SessionInfo[], locations: ReadonlyMap<st
     const located = hostLocation ? { ...session, hostLocation } : session;
     if (!anyHerdr) return located;
     if (!hostLocation || !isHerdr(hostLocation.kind)) return { ...located, herdrLocation: { status: "not_hosted" } };
-    const { kind: _kind, ...herdrLocation } = hostLocation;
-    return { ...located, herdrLocation: herdrLocation as HerdrLocation };
+    return { ...located, herdrLocation: toHerdrLocation(hostLocation) };
   });
 }
 

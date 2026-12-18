@@ -123,3 +123,14 @@ test("session list overlay says a session is not under Herdr when an older-rule 
   const text = new SessionListOverlay(theme as any, keybindings as any, plain, [plain], () => {}).render(88).join("\n");
   assert.match(text, /not under Herdr/);
 });
+
+test("session list overlay shows an adapter's error when it failed to locate a session", () => {
+  const broken: SessionInfo = {
+    ...session,
+    id: "session-broken",
+    hostPane: { kind: "rex", id: "block:01a285b2-77b1-715e-b9b6-c628219609cf" },
+    hostLocation: { status: "unavailable", kind: "rex", paneId: "block:01a285b2-77b1-715e-b9b6-c628219609cf", reason: "host_error", detail: "TypeError: boom" },
+  };
+  const text = new SessionListOverlay(theme as any, keybindings as any, broken, [broken], () => {}).render(88).join("\n");
+  assert.match(text, /Rex unavailable \(host_error, pane 9609cf\): TypeError: boom/);
+});

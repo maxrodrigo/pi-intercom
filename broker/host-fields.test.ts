@@ -82,3 +82,15 @@ test("the protocol accepts any host kind and reason, and refuses a malformed hos
   assert.equal(isSessionInfo({ ...base, hostLocation: { ...rexCurrent, tab: undefined } }), false);
   assert.equal(isSessionInfo({ ...base, hostLocation: { status: "unavailable", kind: "rex", paneId: "block:a" } }), false);
 });
+
+test("a Herdr host_error reaches older clients as command_failed, so their roster still validates", () => {
+  const herdr = session("herdr", { hostPane: { kind: "herdr-tui", id: "p1" }, herdrPaneId: "p1" });
+  const broken: HostLocation = { status: "unavailable", kind: "herdr-tui", paneId: "p1", reason: "host_error", detail: "TypeError: boom" };
+  const [listed] = withLocations([herdr], new Map([["herdr", broken]]));
+  // Newer clients see the host_error; older ones a reason their validator knows.
+  assert.deepEqual(listed!.hostLocation, broken);
+  assert.deepEqual(listed!.herdrLocation, { status: "unavailable", paneId: "p1", reason: "command_failed", detail: "TypeError: boom" });
+  assert.equal(isSessionInfo(listed), true);
+  const { hostLocation: _newer, ...asOlderClientsCheck } = listed!;
+  assert.equal(isSessionInfo(asOlderClientsCheck), true);
+});

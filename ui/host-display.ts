@@ -13,7 +13,7 @@ export function locationText(session: SessionInfo, mode: "full" | "compact"): st
   const name = hostName(location.kind);
   const id = (value: string) => mode === "full" ? value : shortHostId(location.kind, value);
   if (location.status === "unavailable") {
-    // A host_error is a bug in that host's adapter; its message shows nowhere else.
+    // A host_error is a bug in that host's adapter; the broker's console is discarded, so its message shows here.
     const error = location.reason === HOST_ERROR && location.detail ? `: ${location.detail}` : "";
     return mode === "full"
       ? `${name} location unavailable: ${location.reason} (pane ${location.paneId})${error}`
