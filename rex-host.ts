@@ -1,7 +1,8 @@
 import { basename } from "node:path";
 import type { ProjectPlacement } from "./config.ts";
 import type { PaneHost } from "./pane-host.ts";
-import { createHerdrClient, projectCommand, resolveProjectRoot, type HerdrClient, type HerdrResult, type ProjectPaneLaunch } from "./project-agent.ts";
+import { createHerdrClient, type HerdrClient, type HerdrResult } from "./hosts/herdr/client.ts";
+import { projectCommand, resolveProjectRoot, type ProjectPaneLaunch } from "./project-agent.ts";
 import type { HostLocation, SessionInfo } from "./types.ts";
 
 const REX_MISSING = "Rex's 'rex' command is not on PATH. Install Rex or set REX_BIN.";

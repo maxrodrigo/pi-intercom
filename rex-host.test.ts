@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { HerdrClient, HerdrResult } from "./project-agent.ts";
+import type { HerdrClient, HerdrResult } from "./hosts/herdr/client.ts";
 import { createRexClient, openRexPane, resolveRexLocations } from "./rex-host.ts";
 import type { SessionInfo } from "./types.ts";
 

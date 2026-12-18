@@ -1,6 +1,7 @@
 import type { ProjectPlacement } from "./config.ts";
-import { resolveHerdrLocations } from "./herdr-location.ts";
-import { currentHerdrHost, openHerdrAppPane, openHerdrTuiPane, type ProjectPaneLaunch } from "./project-agent.ts";
+import { resolveHerdrLocations } from "./hosts/herdr/location.ts";
+import { currentHerdrHost, openHerdrAppPane, openHerdrTuiPane } from "./hosts/herdr/panes.ts";
+import type { ProjectPaneLaunch } from "./project-agent.ts";
 import { rexHost } from "./rex-host.ts";
 import type { HerdrLocation, HostKind, HostLocation, HostPane, SessionInfo } from "./types.ts";
 
