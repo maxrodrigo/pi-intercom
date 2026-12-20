@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaneHost } from "./host.ts";
-import { createHostRegistry, currentHost, hostName, locateSessions, shortHostId } from "./index.ts";
+import { createHostRegistry, currentHost, hostName, hostNames, locateSessions, shortHostId } from "./index.ts";
 import { locationText } from "../ui/host-display.ts";
 import { openProjectPane } from "../project-agent.ts";
 
@@ -14,6 +14,10 @@ test("currentHost picks by policy: Herdr TUI, then Herdr app, then Rex", () => {
   assert.deepEqual(currentHost({ HC_TERMINAL_ID: "t3", REX_BLOCK: "block:a" }, pi), { pane: { kind: "herdr-app", id: "t3" } });
   assert.deepEqual(currentHost({ REX_BLOCK: "block:a" }, pi), { pane: { kind: "rex", id: "block:a" } });
   assert.equal(currentHost({ REX_BLOCK: " " }, pi), undefined);
+});
+
+test("the host list names the hosts it knows, as one phrase", () => {
+  assert.equal(hostNames(), "Herdr or Rex");
 });
 
 test("each host names itself and shortens its own IDs; an unknown kind is shown as it is", () => {
@@ -46,14 +50,14 @@ test("locateSessions asks each host for its own sessions, and gives a kind no ho
 
 test("an adapter that throws gets a host_error for its sessions, shown where locations are read, and the others are still located", async () => {
   const fake = (name: string, kind: string, locate: PaneHost["locate"]): PaneHost => ({
-    kinds: [kind], name, detect: () => undefined, open: () => assert.fail("not opened here"), locate,
+    kinds: { [kind]: { label: name, placements: ["pane"] } }, name, detect: () => undefined, open: () => assert.fail("not opened here"), locate,
   });
   const registry = createHostRegistry([
     fake("Broken", "broken", async () => { throw new TypeError("cannot read properties of undefined"); }),
     fake("Working", "working", async (sessions) => new Map(sessions.map((session) => [session.sessionId, {
       status: "current", kind: "working", workspace: { id: "w", label: "W" }, tab: { id: "t", label: "T" }, paneId: session.pane.id, refreshedAt: 1,
     }] as const))),
-  ], () => assert.fail("not opened here"));
+  ], { placements: ["pane"], open: () => assert.fail("not opened here") });
   const errors: unknown[][] = [];
   const consoleError = console.error;
   console.error = (...args: unknown[]) => { errors.push(args); };
@@ -113,7 +117,7 @@ test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, a
   const base = { HERDR_BIN: join(fake.dir, "herdr"), PATH: `${fake.dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
   try {
     for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) {
-      const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" }));
+      const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement: "pane" }));
       assert.equal(launched.paneId, "p9");
     }
     assert.deepEqual(fake.calls().filter((call) => call.startsWith("herdr pane")).map((call) => call.split(" ").slice(0, 3).join(" ")),
@@ -133,3 +137,44 @@ test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, a
   }
 });
 
+test("a placement the pane can't open fails with a clear error, before running any multiplexer command", async () => {
+  const fake = herdrFixtures();
+  const project = mkdtempSync(join(tmpdir(), "pi-intercom-project-"));
+  const base = { HERDR_BIN: join(fake.dir, "herdr"), PATH: `${fake.dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
+  try {
+    await assert.rejects(
+      withEnvs({ ...base, HERDR_PANE_ID: "p1" }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" })),
+      /^Error: From the Herdr TUI, a project pane can't open as "tab", only as "pane"\. Set projectPlacement in the intercom config to "pane"\.$/,
+    );
+    await assert.rejects(
+      withEnvs(base, () => openProjectPane({ cwd: project, focus: false, placement: "space" })),
+      /^Error: Outside any multiplexer, a project pane can't open as "space", only as "pane"\./,
+    );
+    assert.deepEqual(fake.calls(), []);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("every placement a host declares opens a pane", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-placements-"));
+  const project = mkdtempSync(join(tmpdir(), "pi-intercom-project-"));
+  const script = (name: string, body: string) => { writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`); chmodSync(join(dir, name), 0o755); };
+  // Stand-ins answering as each CLI does when it opens a pane, in Rex 0.1.0-preview.25's and Herdr's shapes.
+  script("rex", `case "$2 $3" in "split "*|"window new") echo '{"block_ids":["block:new"]}';; "new "*) echo '{"initial_windows":[{"block_ids":["block:new"]}]}';; esac`);
+  script("hc", `case "$1" in get) echo '{"labels":{"herdr.space":"sp1","herdr.tab":"tb1"}}';; run) echo '{"address":"t9"}';; esac`);
+  script("herdr-app", `case "$1 $2" in "ls "*) echo '{"spaces":[]}';; "do space.new") echo '{"terminal":"t7"}';; *) echo '{}';; esac`);
+  const base = { REX_BIN: join(dir, "rex"), PATH: `${dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
+  try {
+    for (const [env, kind] of [[{ HC_TERMINAL_ID: "t3" }, "herdr-app"], [{ REX_BLOCK: "block:caller" }, "rex"]] as const) {
+      for (const placement of ["pane", "tab", "space"] as const) {
+        const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement }));
+        assert.ok(launched.paneId, `${kind} opens ${placement}`);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});

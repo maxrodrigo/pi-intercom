@@ -32,8 +32,8 @@ export type HerdrLocation =
     };
 
 /**
- * The pane a session runs in, in its host's own form: `kind` names the host
- * ("herdr-tui", "herdr-app", "rex"), `id` the pane. Any kind is accepted, so a
+ * The pane a session runs in, in its host's own form: `kind` is the value its
+ * adapter in `hosts/` registers, `id` the pane. Any kind is accepted, so a
  * newer peer's host doesn't get its registration or roster refused.
  */
 export interface HostPane {
@@ -56,7 +56,7 @@ export type HostLocation =
       status: "unavailable";
       kind: string;
       paneId: string;
-      /** Each host says why in its own words, such as "pane_missing" or "rex_unavailable". */
+      /** Each host says why in its own words, such as "pane_missing". */
       reason: string;
       detail?: string;
     };
@@ -86,7 +86,7 @@ export interface SessionInfo {
   contextWindow?: number;
   /** tmux pane id (e.g. "%212") of the session's terminal, read from
    *  $TMUX_PANE at registration. Present only when the session runs inside a
-   *  tmux pane; absent for cloud, headless, IDE-embedded, or Herdr sessions.
+   *  tmux pane; absent for cloud, headless, IDE-embedded, or other multiplexers' sessions.
    *  The pane id is immutable for the process lifetime — unlike the window
    *  name, which is mutable — so a peer can live-resolve the current window
    *  from it via tmux when it needs to introspect or drive that pane. */

@@ -91,7 +91,7 @@ export interface IntercomConfig {
 
   herdr: HerdrConfig;
 
-  /** Where a project pane opens, under every host but the Herdr TUI, which always splits. */
+  /** Where a project pane opens; a host that can't open a placement says so. */
   projectPlacement: ProjectPlacement;
 }
 

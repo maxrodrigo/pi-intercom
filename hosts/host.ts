@@ -34,8 +34,12 @@ export interface HostLookup {
  * `project-agent.ts`). Only `hosts/index.ts` wires adapters in.
  */
 export interface PaneHost {
-  /** The `hostPane.kind` values this host registers; the first is its own. */
-  kinds: readonly string[];
+  /**
+   * The `hostPane.kind` values this host registers, each with its name for
+   * people and the placements a pane of that kind can open; any other
+   * placement fails instead of opening something else.
+   */
+  kinds: Readonly<Record<string, { label: string; placements: readonly ProjectPlacement[] }>>;
   /** Its name, as people know it. */
   name: string;
   /** A shorter form of one of its IDs, for views too narrow for the full one. */

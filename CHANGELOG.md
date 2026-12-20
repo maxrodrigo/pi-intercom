@@ -9,6 +9,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 - `projectPlacement` in `config.json` chooses where a project pane opens under Rex and the Herdr app: `"pane"` beside you (the default), `"tab"` a new tab in your Rex session or Herdr space, or `"space"` the project's own Rex session or Herdr space. `herdr.projectPlacement` still works when it is unset.
 - Sessions register a host-neutral `hostPane`, and `list` returns `hostLocation`, for Herdr and Rex alike. The `herdr*` fields are still sent and accepted, so older clients and brokers keep working.
 
+### Changed
+- The Herdr TUI, and a session outside any multiplexer, open project panes only beside the caller. With `projectPlacement` set to `"tab"` or `"space"`, or `herdr.projectPlacement` to `"space"`, opening one from there now fails with an error that names the placement to use, where it used to open a split without saying so.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights
