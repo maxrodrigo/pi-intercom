@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { HostLookup } from "./host.ts";
-import { locateRex, openRexPane, runRex, type RexResult, type RunRex } from "./rex.ts";
+import type { HostLookup } from "../host.ts";
+import type { RexResult, RunRex } from "./client.ts";
+import { locateRex } from "./location.ts";
 
 const CALLER = "block:01a285b2-77b1-715e-b9b6-c628219609cf";
-const NEW_BLOCK = "block:01a285b7-d89b-70b7-9e6b-c6089d9ca891";
 
 /** A stand-in for runRex that records each call's arguments (without --autostart=false, which runRex adds). */
 function recordingRex(reply: (args: string[]) => RexResult): RunRex & { calls: string[][] } {
@@ -40,63 +40,6 @@ const inspected = {
     },
   ],
 };
-
-test("openRexPane splits the caller's block, not the focused one, and types pi into its shell", async () => {
-  const rex = recordingRex((args) => args[0] === "split"
-    ? { ok: true, data: { anchor_id: CALLER, block_ids: [NEW_BLOCK], split_ids: ["split:1"], revision: 53 } }
-    : { ok: true, data: {} });
-
-  const launched = await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", run: rex });
-
-  assert.equal(launched, NEW_BLOCK);
-  assert.deepEqual(rex.calls, [
-    ["split", "-s", CALLER, "-b", CALLER, "--split", "right", "-c", "/repo", "--focus=true", "--json"],
-    ["send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"],
-    ["send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
-  ]);
-
-  rex.calls.length = 0;
-  await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", focus: false, run: rex });
-  assert.equal(rex.calls[0]!.includes("--focus=false"), true);
-});
-
-test("openRexPane opens a tab in the caller's session, or a new session, by placement", async () => {
-  const rex = recordingRex((args) => {
-    if (args[0] === "window") return { ok: true, data: { window_id: "window:1", block_ids: [NEW_BLOCK] } };
-    if (args[0] === "new") return { ok: true, data: { session_id: "session:1", initial_windows: [{ window_id: "window:1", block_ids: [NEW_BLOCK] }] } };
-    return { ok: true, data: {} };
-  });
-
-  await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "tab", focus: false, run: rex });
-  assert.deepEqual(rex.calls, [
-    ["window", "new", "repo", "-s", CALLER, "-c", "/dev/repo", "--focus=false", "--json"],
-    ["send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"],
-    ["send-key", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "enter"],
-  ]);
-
-  rex.calls.length = 0;
-  const launched = await openRexPane({ blockId: CALLER, projectRoot: "/dev/--repo", command: "pi", placement: "space", run: rex });
-  assert.equal(launched, NEW_BLOCK);
-  // Rex reads a label starting with "-" as an option.
-  assert.deepEqual(rex.calls[0], ["new", "repo", "-c", "/dev/--repo", "--json"]);
-});
-
-test("openRexPane types the Pi command as one shell word", async () => {
-  const rex = recordingRex((args) => args[0] === "split" ? { ok: true, data: { block_ids: [NEW_BLOCK] } } : { ok: true, data: {} });
-  await openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "/opt/my tools/it's pi", run: rex });
-  assert.deepEqual(rex.calls[1]!.at(-1), "'/opt/my tools/it'\\''s pi'");
-});
-
-test("openRexPane closes the new block when Pi can't be started in it", async () => {
-  const rex = recordingRex((args) => {
-    if (args[0] === "split") return { ok: true, data: { block_ids: [NEW_BLOCK] } };
-    if (args[0] === "send") return { ok: false, reason: "pane_missing", message: `Error: block target "${NEW_BLOCK}" not found` };
-    return { ok: true, data: {} };
-  });
-
-  await assert.rejects(openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", run: rex }), /Rex project pane error: Error: block target ".*" not found$/);
-  assert.deepEqual(rex.calls.at(-1), ["block", "close", "-s", NEW_BLOCK, NEW_BLOCK]);
-});
 
 test("locateRex reads each block's session and window live", async () => {
   const rex = recordingRex(() => ({ ok: true, data: inspected }));
@@ -159,37 +102,6 @@ test("locateRex reports an answer missing the fields it reads as invalid", async
   };
   assert.equal(await reason({ windows: [] }), "invalid_response");
   assert.equal(await reason({ ...inspected, windows: [{ layers: [{ blocks: [{ block_id: CALLER }] }] }] }), "invalid_response");
-});
-
-test("runRex names Rex in its errors, never starts a server, and reads JSON only when asked", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-run-"));
-  const bin = join(dir, "rex");
-  const log = join(dir, "argv");
-  const previous = process.env.REX_BIN;
-  process.env.REX_BIN = bin;
-  const script = (body: string, mode = 0o755) => { writeFileSync(bin, `#!/bin/sh\necho "$@" > ${JSON.stringify(log)}\n${body}\n`); chmodSync(bin, mode); };
-  const message = (result: RexResult) => result.ok === false ? result.message : "";
-  try {
-    script(`echo '{"block_ids":["b"]}'`);
-    assert.deepEqual(await runRex(["split", "--json"], { timeoutMs: 5_000, json: true }), { ok: true, data: { block_ids: ["b"] } });
-    assert.equal(readFileSync(log, "utf-8").trim(), "--autostart=false split --json");
-    assert.deepEqual(await runRex(["send-key", "enter"], { timeoutMs: 5_000, json: false }), { ok: true, data: undefined });
-    script("echo not json");
-    assert.deepEqual(await runRex(["ls", "--json"], { timeoutMs: 5_000, json: true }), { ok: false, reason: "invalid_response", message: "Rex command 'ls --json' printed no JSON." });
-    script("sleep 5");
-    assert.equal(message(await runRex(["ls"], { timeoutMs: 100, json: false })), "Rex command 'ls' timed out after 100ms.");
-    assert.equal(message(await runRex(["ls"], { timeoutMs: 5_000, signal: AbortSignal.abort(), json: false })), "Rex command 'ls' was aborted.");
-    script("exit 7");
-    assert.equal(message(await runRex(["ls"], { timeoutMs: 5_000, json: false })), "Rex exited with code 7.");
-    // Node's spawn throws at once on an argument with a NUL byte, before any process starts.
-    assert.match(message(await runRex(["ls", "\0"], { timeoutMs: 5_000, json: false })), /^Failed to start Rex: /);
-    script("true", 0o644);
-    assert.match(message(await runRex(["ls"], { timeoutMs: 5_000, json: false })), /^Failed to run Rex: /);
-  } finally {
-    if (previous === undefined) delete process.env.REX_BIN;
-    else process.env.REX_BIN = previous;
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("locateRex keeps a bad answer for one block from failing the others", async () => {

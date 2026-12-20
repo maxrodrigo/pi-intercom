@@ -1,7 +1,7 @@
 import type { HostLocation } from "../types.ts";
 import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.ts";
 import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
-import { rexHost } from "./rex.ts";
+import { rexHost } from "./rex/index.ts";
 
 /** Reason for a location an adapter failed to give because it threw: a bug in that adapter. */
 export const HOST_ERROR = "host_error";

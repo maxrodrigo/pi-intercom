@@ -733,8 +733,8 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use pi-interco
 │   ├── host.ts           # The contract every multiplexer adapter implements
 │   ├── index.ts          # The host list: detection, names, live locations
 │   ├── cli.ts            # Runs a multiplexer's CLI
-│   ├── herdr/            # Herdr TUI and app
-│   └── rex.ts            # Rex
+│   ├── herdr/            # Herdr TUI and app: CLI client, pane opening, live locations, adapter
+│   └── rex/              # Rex: CLI client, pane opening, live locations, adapter
 ├── broker/
 │   ├── broker.ts         # Broker process
 │   ├── client.ts         # IntercomClient class
