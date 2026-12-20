@@ -41,14 +41,15 @@ export interface CrossMachineConfig {
   remoteCommand: string;
 }
 
-export type ProjectPlacement = "pane" | "space";
+/** Where a project pane opens: beside the caller, in a new tab of the caller's workspace, or in the project's own workspace. */
+export type ProjectPlacement = "pane" | "tab" | "space";
 
 /** How the intercom tool reaches the model: declared, or deferred for codemode scripts. */
 export type ToolExposure = "direct" | "deferred";
 
 export interface HerdrConfig {
-  /** Herdr app: where a project pane opens for a folder outside the caller's space. */
-  projectPlacement: ProjectPlacement;
+  /** The older name for projectPlacement, read when that is unset. */
+  projectPlacement: "pane" | "space";
 }
 
 export interface IntercomConfig {
@@ -89,6 +90,9 @@ export interface IntercomConfig {
   crossMachine: CrossMachineConfig;
 
   herdr: HerdrConfig;
+
+  /** Where a project pane opens, under every host but the Herdr TUI, which always splits. */
+  projectPlacement: ProjectPlacement;
 }
 
 export function getConfigPath(intercomDir: string = getIntercomDirPath()): string {
@@ -109,6 +113,7 @@ const defaults: IntercomConfig = {
     remoteCommand: "pi-intercom",
   },
   herdr: { projectPlacement: "pane" },
+  projectPlacement: "pane",
 };
 
 export function loadConfig(): IntercomConfig {
@@ -252,6 +257,16 @@ export function loadConfig(): IntercomConfig {
         }
         config.herdr.projectPlacement = herdr.projectPlacement;
       }
+    }
+
+    if (Object.hasOwn(parsedConfig, "projectPlacement")) {
+      const placement = parsedConfig.projectPlacement;
+      if (placement !== "pane" && placement !== "tab" && placement !== "space") {
+        throw new Error(`"projectPlacement" must be "pane", "tab" or "space"`);
+      }
+      config.projectPlacement = placement;
+    } else {
+      config.projectPlacement = config.herdr.projectPlacement;
     }
 
     return config;

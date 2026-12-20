@@ -34,7 +34,10 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
-import { currentHerdrHost, openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { registrationHostFields } from "./broker/host-fields.ts";
+import { currentHost } from "./hosts/index.ts";
+import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -657,22 +660,15 @@ function sessionDeliveryTarget(session: SessionInfo, sessions: SessionInfo[]): D
     label: formatSessionLabel(session, duplicateSessionNames(sessions), sessionIdPrefixes(sessions).get(session.id)),
   };
 }
-function formatHerdrLocation(session: SessionInfo): string {
-  const location = session.herdrLocation;
-  if (!location) return "";
-  if (location.status === "not_hosted") return "not under Herdr";
-  if (location.status === "unavailable") return `Herdr location unavailable: ${location.reason} (pane ${location.paneId})`;
-  return `Herdr ${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / pane ${location.paneId}`;
-}
 function formatSessionListRow(session: SessionInfo, currentCwd: string, isSelf: boolean, idPrefix: string): string {
   const name = session.name || "Unnamed session";
   const tags = [isSelf ? "self" : session.cwd === currentCwd ? "same cwd" : undefined, session.status]
     .filter((tag): tag is string => Boolean(tag));
   const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
   const pane = session.tmuxPane ? ` · tmux ${session.tmuxPane}` : "";
-  const herdrLocation = formatHerdrLocation(session);
-  const herdr = herdrLocation ? ` · ${herdrLocation}` : "";
-  return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${herdr}${suffix}`;
+  const paneLocation = locationText(session, "full");
+  const location = paneLocation ? ` · ${paneLocation}` : "";
+  return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${location}${suffix}`;
 }
 function previewText(value: unknown, maxLength = 72): string | undefined {
   if (typeof value !== "string") {
@@ -1062,11 +1058,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // the pane moves, so registration also carries the stable Pi session file and
     // the broker resolves both against a fresh snapshot. The Herdr app's
     // herdr-core terminal address is stable across moves. Workspace and tab are
-    // never registered.
-    const herdrHost = currentHerdrHost();
-    const herdrPaneId = herdrHost?.kind === "tui" ? herdrHost.paneId : undefined;
-    const herdrTerminalId = herdrHost?.kind === "app" ? herdrHost.terminalId : undefined;
-    const herdrSessionPath = herdrPaneId ? liveContext.sessionManager.getSessionFile() : undefined;
+    // never registered. A Rex block ID is stable across moves.
+    // A getter: only a host that joins on the session file (the Herdr TUI) reads it.
+    const detected = currentHost(process.env, { get sessionFile() { return liveContext.sessionManager.getSessionFile(); } });
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1076,9 +1070,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       lastActivity: Date.now(),
       status: currentStatus(),
       ...(tmuxPane ? { tmuxPane } : {}),
-      ...(herdrPaneId ? { herdrPaneId } : {}),
-      ...(herdrTerminalId ? { herdrTerminalId } : {}),
-      ...(herdrSessionPath ? { herdrSessionPath } : {}),
+      ...registrationHostFields(detected),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
@@ -1880,11 +1872,11 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       return sessionDeliveryTarget(existing.session, sessions);
     }
     if (!options.openProjectPaneIfMissing) {
-      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own Herdr pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
+      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own Herdr or Rex pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
     }
 
     const beforeSessionIds = new Set(sessions.map((session) => session.id));
-    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, placement: config.herdr.projectPlacement, signal: options.signal });
+    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, placement: config.projectPlacement, signal: options.signal });
     const session = await waitForProjectSession(activeClient, {
       projectRoot: projectPane.projectRoot,
       currentSessionId,
@@ -2059,7 +2051,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           text: result.delivery === "queued"
             ? queuedText(display, inferredAsk ? "reply (inferred from pending ask)" : "message")
             : target.projectPane
-              ? `Opened Herdr project pane ${target.projectPane.paneId} for ${target.projectPane.projectRoot} and sent message to ${targetDisplay}`
+              ? `Opened project pane ${target.projectPane.paneId} for ${target.projectPane.projectRoot} and sent message to ${targetDisplay}`
               : `${inferredAsk ? `Reply sent to ${targetDisplay} (inferred from pending ask)` : `Message sent to ${display}${resolution}`}${result.demoted ? `. ${LATE_REPLY_NOTE}` : ""}`,
         }],
         details: {
@@ -2704,10 +2696,10 @@ Usage:
   intercom({ action: "list-cwd", cwd: "/path" })  → List sessions in a specific directory
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
-  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible Herdr project pane when needed, then send
+  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a Herdr or Rex project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply
   intercom({ action: "handover", to: "name-or-id", message: "next task" }) → Summarize this session and hand it over; the receiver acts on it
-  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a Herdr pane when needed
+  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a Herdr or Rex pane when needed
   intercom({ action: "cancel", messageId: "..." })                 → Request cancellation of a sent message
   intercom({ action: "reply", message: "..." })                      → Reply to the active/single pending ask
   intercom({ action: "pending" })                                      → List unresolved inbound asks
@@ -2747,16 +2739,16 @@ Usage:
         description: "Working directory filter for 'list-cwd'. For send/ask/handover, scopes target lookup to that directory; omit 'to' to target the sole live peer there. Absolute, or relative to the current session's cwd; '.' means the current cwd.",
       })),
       openProjectPaneIfMissing: Type.Optional(Type.Boolean({
-        description: "For send/ask/handover with cwd, open a visible Herdr project pane and launch Pi there when no matching live session is connected.",
+        description: "For send/ask/handover with cwd, open a Herdr or Rex project pane and launch Pi there when no matching live session is connected.",
       })),
       focus: Type.Optional(Type.Boolean({
-        description: "For openProjectPaneIfMissing, focus the new Herdr pane. Defaults to true.",
+        description: "For openProjectPaneIfMissing, focus the new pane. Defaults to true.",
       })),
       workspaceId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr workspace ID.",
+        description: "For 'list': only show peers in this Herdr workspace ID or Rex session ID.",
       })),
       tabId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr tab ID.",
+        description: "For 'list': only show peers in this Herdr tab ID or Rex window ID.",
       })),
       noWake: Type.Optional(Type.Boolean({
         description: "For 'send' only: true delivers the message without starting a turn in an idle receiver; it reads the message on its next turn. Use for information that needs no action or reply. Ignored when the send is a reply to an ask.",
@@ -2785,11 +2777,14 @@ Usage:
             const sessions = await connectedClient.listSessions();
             const currentSession = sessions.find(s => s.id === mySessionId);
             const location = [workspaceId && `workspace: ${workspaceId}`, tabId && `tab: ${tabId}`].filter(Boolean).join(", ");
-            const otherSessions = sessions.filter((s) => s.id !== mySessionId && (!location || (
-              s.herdrLocation?.status === "current"
-              && (!workspaceId || s.herdrLocation.workspace.id === workspaceId)
-              && (!tabId || s.herdrLocation.tab.id === tabId)
-            )));
+            const otherSessions = sessions.filter((s) => {
+              if (s.id === mySessionId) return false;
+              if (!location) return true;
+              const place = s.hostLocation;
+              return place?.status === "current"
+                && (!workspaceId || place.workspace.id === workspaceId)
+                && (!tabId || place.tab.id === tabId);
+            });
 
             if (!currentSession) {
               return {
@@ -2802,7 +2797,7 @@ Usage:
             const currentSection = `**Current session:**\n${formatSessionListRow(currentSession, currentSession.cwd, true, prefixes.get(currentSession.id)!)}`;
             const otherHeading = location ? `**Other sessions (${location}):**` : "**Other sessions:**";
             const otherSection = otherSessions.length === 0
-              ? `${otherHeading}\n${location ? "No other sessions in this Herdr location." : "No other sessions connected."}`
+              ? `${otherHeading}\n${location ? "No other sessions in this location." : "No other sessions connected."}`
               : `${otherHeading}\n${otherSessions.map((session) => formatSessionListRow(session, currentSession.cwd, false, prefixes.get(session.id)!)).join("\n")}`;
 
             return {
