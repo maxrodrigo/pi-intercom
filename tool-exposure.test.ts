@@ -79,7 +79,7 @@ test("registers the intercom tool deferred when configured", async () => {
   assert.equal(await intercomExposure({ toolExposure: "deferred" }), "deferred");
 });
 
-test("the intercom tool names the multiplexers from the host list", async () => {
+test("the intercom tool's description names every multiplexer in the host list", async () => {
   const { hostNames } = await import("./hosts/index.ts");
   const tool = await intercomTool(undefined);
   assert.equal(hostNames(), "Herdr or Rex");
