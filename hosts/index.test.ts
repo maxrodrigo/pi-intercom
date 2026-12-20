@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaneHost } from "./host.ts";
-import { createHostRegistry, currentHost, hostName, locateSessions, shortHostId } from "./index.ts";
+import { createHostRegistry, currentHost, hostName, hostNames, locateSessions, shortHostId } from "./index.ts";
 import { locationText } from "../ui/host-display.ts";
 import { openProjectPane } from "../project-agent.ts";
 
@@ -14,6 +14,10 @@ test("currentHost picks by policy: Herdr TUI, then Herdr app, then Rex", () => {
   assert.deepEqual(currentHost({ HC_TERMINAL_ID: "t3", REX_BLOCK: "block:a" }, pi), { pane: { kind: "herdr-app", id: "t3" } });
   assert.deepEqual(currentHost({ REX_BLOCK: "block:a" }, pi), { pane: { kind: "rex", id: "block:a" } });
   assert.equal(currentHost({ REX_BLOCK: " " }, pi), undefined);
+});
+
+test("the host list names the hosts it knows, as one phrase", () => {
+  assert.equal(hostNames(), "Herdr or Rex");
 });
 
 test("each host names itself and shortens its own IDs; an unknown kind is shown as it is", () => {
@@ -46,14 +50,14 @@ test("locateSessions asks each host for its own sessions, and gives a kind no ho
 
 test("an adapter that throws gets a host_error for its sessions, shown where locations are read, and the others are still located", async () => {
   const fake = (name: string, kind: string, locate: PaneHost["locate"]): PaneHost => ({
-    kinds: [kind], name, detect: () => undefined, open: () => assert.fail("not opened here"), locate,
+    kinds: [kind], name, placements: { [kind]: ["pane"] }, detect: () => undefined, open: () => assert.fail("not opened here"), locate,
   });
   const registry = createHostRegistry([
     fake("Broken", "broken", async () => { throw new TypeError("cannot read properties of undefined"); }),
     fake("Working", "working", async (sessions) => new Map(sessions.map((session) => [session.sessionId, {
       status: "current", kind: "working", workspace: { id: "w", label: "W" }, tab: { id: "t", label: "T" }, paneId: session.pane.id, refreshedAt: 1,
     }] as const))),
-  ], () => assert.fail("not opened here"));
+  ], { placements: ["pane"], open: () => assert.fail("not opened here") });
   const errors: unknown[][] = [];
   const consoleError = console.error;
   console.error = (...args: unknown[]) => { errors.push(args); };
@@ -113,7 +117,7 @@ test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, a
   const base = { HERDR_BIN: join(fake.dir, "herdr"), PATH: `${fake.dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
   try {
     for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) {
-      const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" }));
+      const launched = await withEnvs({ ...base, ...env }, () => openProjectPane({ cwd: project, focus: false, placement: "pane" }));
       assert.equal(launched.paneId, "p9");
     }
     assert.deepEqual(fake.calls().filter((call) => call.startsWith("herdr pane")).map((call) => call.split(" ").slice(0, 3).join(" ")),
@@ -133,3 +137,23 @@ test("openProjectPane uses the Herdr TUI in a Herdr pane and outside any host, a
   }
 });
 
+
+test("a placement the pane can't open fails with a clear error, before running any multiplexer command", async () => {
+  const fake = herdrFixtures();
+  const project = mkdtempSync(join(tmpdir(), "pi-intercom-project-"));
+  const base = { HERDR_BIN: join(fake.dir, "herdr"), PATH: `${fake.dir}:${process.env.PATH}`, REX_BLOCK: undefined, HERDR_PANE_ID: undefined, HC_TERMINAL_ID: undefined };
+  try {
+    await assert.rejects(
+      withEnvs({ ...base, HERDR_PANE_ID: "p1" }, () => openProjectPane({ cwd: project, focus: false, placement: "tab" })),
+      /^Error: Herdr can't open a "tab" project pane from a herdr-tui pane; there it opens "pane"\. Set projectPlacement/,
+    );
+    await assert.rejects(
+      withEnvs(base, () => openProjectPane({ cwd: project, focus: false, placement: "space" })),
+      /^Error: Outside any multiplexer, a project pane opens only as "pane", not "space"\./,
+    );
+    assert.deepEqual(fake.calls(), []);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});

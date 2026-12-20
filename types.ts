@@ -32,8 +32,8 @@ export type HerdrLocation =
     };
 
 /**
- * The pane a session runs in, in its host's own form: `kind` names the host
- * ("herdr-tui", "herdr-app", "rex"), `id` the pane. Any kind is accepted, so a
+ * The pane a session runs in, in its host's own form: `kind` is the value its
+ * adapter in `hosts/` registers, `id` the pane. Any kind is accepted, so a
  * newer peer's host doesn't get its registration or roster refused.
  */
 export interface HostPane {

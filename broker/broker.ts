@@ -75,9 +75,9 @@ interface ConnectedSession {
   lastPresenceBroadcastAt: number;
   ownerOrder: number;
   extensions?: ExtensionCapability[];
-  /** The Pi session file, for hosts that join their panes on it (the Herdr
-   * TUI). A self-asserted local-client hint, not authenticated location
-   * evidence, and never in the public roster. */
+  /** The Pi session file, for a host that joins its panes on it. A
+   * self-asserted local-client hint, not authenticated location evidence, and
+   * never in the public roster. */
   sessionFile?: string;
   acknowledgesReceipts: boolean;
   /** Heartbeat interval the client promised; absent for clients that never heartbeat. */

@@ -1,6 +1,6 @@
 import type { HostLocation } from "../types.ts";
-import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.ts";
-import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
+import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch, ProjectPlacement } from "./host.ts";
+import { herdrHost, outsideAnyHost } from "./herdr/index.ts";
 import { rexHost } from "./rex/index.ts";
 
 /** Reason for a location an adapter failed to give because it threw: a bug in that adapter. */
@@ -10,9 +10,17 @@ export const HOST_ERROR = "host_error";
  * The hosts pi-intercom knows, in detection order, and what the rest of
  * pi-intercom asks of them. The one place adapters are wired in.
  */
-export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (launch: ProjectLaunch) => Promise<string>) {
+export function createHostRegistry(
+  hosts: readonly PaneHost[],
+  outsideAnyHost: { placements: readonly ProjectPlacement[]; open(launch: ProjectLaunch): Promise<string> },
+) {
   const hostFor = (kind: string): PaneHost | undefined => hosts.find((host) => host.kinds.includes(kind));
+  const list = (items: readonly string[]) => items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
+  const quoted = (placements: readonly string[]) => list(placements.map((placement) => `"${placement}"`));
   return {
+    /** The hosts' names, as one phrase for text people and agents read, such as "Herdr or Rex". */
+    hostNames: (): string => list([...new Set(hosts.map((host) => host.name))]),
+
     currentHost(env: NodeJS.ProcessEnv, pi: { sessionFile?: string }): DetectedPane | undefined {
       for (const host of hosts) {
         const detected = host.detect(env, pi);
@@ -21,13 +29,25 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
       return undefined;
     },
 
-    /** Open a project pane from the host this process runs in, or outside any host. Returns the new pane's ID. */
-    openPane(env: NodeJS.ProcessEnv, launch: ProjectLaunch): Promise<string> {
+    /**
+     * Open a project pane from the host this process runs in, or outside any
+     * host. A placement the pane can't open fails, rather than opening another.
+     * Returns the new pane's ID.
+     */
+    async openPane(env: NodeJS.ProcessEnv, launch: ProjectLaunch): Promise<string> {
       for (const host of hosts) {
         const detected = host.detect(env, {});
-        if (detected) return host.open(detected.pane, launch);
+        if (!detected) continue;
+        const placements = host.placements[detected.pane.kind] ?? [];
+        if (!placements.includes(launch.placement)) {
+          throw new Error(`${host.name} can't open a "${launch.placement}" project pane from a ${detected.pane.kind} pane; there it opens ${quoted(placements)}. Set projectPlacement in the intercom config to one of those.`);
+        }
+        return host.open(detected.pane, launch);
       }
-      return outsideAnyHost(launch);
+      if (!outsideAnyHost.placements.includes(launch.placement)) {
+        throw new Error(`Outside any multiplexer, a project pane opens only as ${quoted(outsideAnyHost.placements)}, not "${launch.placement}". Set projectPlacement in the intercom config to one of those.`);
+      }
+      return outsideAnyHost.open(launch);
     },
 
     /** A kind from a newer or unknown peer is shown as it is. */
@@ -68,4 +88,4 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
  * from the one it runs in. Outside any host, a pane opens as the Herdr TUI
  * would, as upstream always did.
  */
-export const { currentHost, openPane, hostName, shortHostId, locateSessions } = createHostRegistry([herdrHost, rexHost], openOutsideAnyHost);
+export const { currentHost, openPane, hostName, hostNames, shortHostId, locateSessions } = createHostRegistry([herdrHost, rexHost], outsideAnyHost);

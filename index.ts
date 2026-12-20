@@ -36,7 +36,7 @@ import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
 import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
-import { currentHost } from "./hosts/index.ts";
+import { currentHost, hostNames } from "./hosts/index.ts";
 import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
@@ -1054,12 +1054,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
 
     const identity = buildPresenceIdentity(pi, currentIntercomSessionId ?? currentSessionId);
     const tmuxPane = currentTmuxPane();
-    // Herdr TUI exports a launch-time pane alias whose visible id changes when
-    // the pane moves, so registration also carries the stable Pi session file and
-    // the broker resolves both against a fresh snapshot. The Herdr app's
-    // herdr-core terminal address is stable across moves. Workspace and tab are
-    // never registered. A Rex block ID is stable across moves.
-    // A getter: only a host that joins on the session file (the Herdr TUI) reads it.
+    // Registration carries the pane the host detected, never its workspace or
+    // tab: the broker resolves those live on each list. The getter lets only a
+    // host that joins its panes on the Pi session file read it.
     const detected = currentHost(process.env, { get sessionFile() { return liveContext.sessionManager.getSessionFile(); } });
     return {
       ...identity,
@@ -1872,7 +1869,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       return sessionDeliveryTarget(existing.session, sessions);
     }
     if (!options.openProjectPaneIfMissing) {
-      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own Herdr or Rex pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
+      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own ${hostNames()} pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
     }
 
     const beforeSessionIds = new Set(sessions.map((session) => session.id));
@@ -2696,10 +2693,10 @@ Usage:
   intercom({ action: "list-cwd", cwd: "/path" })  → List sessions in a specific directory
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
-  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a Herdr or Rex project pane when needed, then send
+  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a ${hostNames()} project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply
   intercom({ action: "handover", to: "name-or-id", message: "next task" }) → Summarize this session and hand it over; the receiver acts on it
-  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a Herdr or Rex pane when needed
+  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a ${hostNames()} pane when needed
   intercom({ action: "cancel", messageId: "..." })                 → Request cancellation of a sent message
   intercom({ action: "reply", message: "..." })                      → Reply to the active/single pending ask
   intercom({ action: "pending" })                                      → List unresolved inbound asks
@@ -2739,16 +2736,16 @@ Usage:
         description: "Working directory filter for 'list-cwd'. For send/ask/handover, scopes target lookup to that directory; omit 'to' to target the sole live peer there. Absolute, or relative to the current session's cwd; '.' means the current cwd.",
       })),
       openProjectPaneIfMissing: Type.Optional(Type.Boolean({
-        description: "For send/ask/handover with cwd, open a Herdr or Rex project pane and launch Pi there when no matching live session is connected.",
+        description: `For send/ask/handover with cwd, open a ${hostNames()} project pane and launch Pi there when no matching live session is connected.`,
       })),
       focus: Type.Optional(Type.Boolean({
         description: "For openProjectPaneIfMissing, focus the new pane. Defaults to true.",
       })),
       workspaceId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr workspace ID or Rex session ID.",
+        description: "For 'list': only show peers in this workspace ID (the first bracketed ID in a location `list` shows).",
       })),
       tabId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr tab ID or Rex window ID.",
+        description: "For 'list': only show peers in this tab ID (the second bracketed ID in a location `list` shows).",
       })),
       noWake: Type.Optional(Type.Boolean({
         description: "For 'send' only: true delivers the message without starting a turn in an idle receiver; it reads the message on its next turn. Use for information that needs no action or reply. Ignored when the send is a reply to an ask.",

@@ -38,6 +38,8 @@ export interface PaneHost {
   kinds: readonly string[];
   /** Its name, as people know it. */
   name: string;
+  /** The placements a pane of each of its kinds can open, by kind; any other fails instead of opening something else. */
+  placements: Readonly<Record<string, readonly ProjectPlacement[]>>;
   /** A shorter form of one of its IDs, for views too narrow for the full one. */
   shortId?(id: string): string;
   /** The pane this process runs in, if this host runs it. */
