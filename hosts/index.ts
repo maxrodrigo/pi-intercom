@@ -14,9 +14,12 @@ export function createHostRegistry(
   hosts: readonly PaneHost[],
   outsideAnyHost: { placements: readonly ProjectPlacement[]; open(launch: ProjectLaunch): Promise<string> },
 ) {
-  const hostFor = (kind: string): PaneHost | undefined => hosts.find((host) => host.kinds.includes(kind));
+  const hostFor = (kind: string): PaneHost | undefined => hosts.find((host) => Object.hasOwn(host.kinds, kind));
   const list = (items: readonly string[]) => items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
   const quoted = (placements: readonly string[]) => list(placements.map((placement) => `"${placement}"`));
+  const unsupported = (where: string, placements: readonly string[], asked: string) => new Error(
+    `${where}, a project pane can't open as "${asked}", only as ${quoted(placements)}. Set projectPlacement in the intercom config to ${placements.length === 1 ? quoted(placements) : `one of ${quoted(placements)}`}.`,
+  );
   return {
     /** The hosts' names, as one phrase for text people and agents read, such as "Herdr or Rex". */
     hostNames: (): string => list([...new Set(hosts.map((host) => host.name))]),
@@ -38,15 +41,11 @@ export function createHostRegistry(
       for (const host of hosts) {
         const detected = host.detect(env, {});
         if (!detected) continue;
-        const placements = host.placements[detected.pane.kind] ?? [];
-        if (!placements.includes(launch.placement)) {
-          throw new Error(`${host.name} can't open a "${launch.placement}" project pane from a ${detected.pane.kind} pane; there it opens ${quoted(placements)}. Set projectPlacement in the intercom config to one of those.`);
-        }
+        const kind = host.kinds[detected.pane.kind]!;
+        if (!kind.placements.includes(launch.placement)) throw unsupported(`From ${kind.label}`, kind.placements, launch.placement);
         return host.open(detected.pane, launch);
       }
-      if (!outsideAnyHost.placements.includes(launch.placement)) {
-        throw new Error(`Outside any multiplexer, a project pane opens only as ${quoted(outsideAnyHost.placements)}, not "${launch.placement}". Set projectPlacement in the intercom config to one of those.`);
-      }
+      if (!outsideAnyHost.placements.includes(launch.placement)) throw unsupported("Outside any multiplexer", outsideAnyHost.placements, launch.placement);
       return outsideAnyHost.open(launch);
     },
 
@@ -65,7 +64,7 @@ export function createHostRegistry(
      */
     async locateSessions(sessions: readonly HostLookup[]): Promise<Map<string, HostLocation>> {
       const located = await Promise.all(hosts.map(async (host) => {
-        const mine = sessions.filter((session) => host.kinds.includes(session.pane.kind));
+        const mine = sessions.filter((session) => Object.hasOwn(host.kinds, session.pane.kind));
         if (mine.length === 0) return [];
         try {
           return [...await host.locate(mine)];

@@ -3,9 +3,8 @@ import { locateRex } from "./location.ts";
 import { openRexPane } from "./panes.ts";
 
 export const rexHost: PaneHost = {
-  kinds: ["rex"],
   name: "Rex",
-  placements: { rex: ["pane", "tab", "space"] },
+  kinds: { rex: { label: "Rex", placements: ["pane", "tab", "space"] } },
   // Rex's own short form, as `rex ls` prints it.
   shortId: (id) => id.slice(-6),
   // Rex sets REX_BLOCK in every terminal it opens.
